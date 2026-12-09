@@ -1,0 +1,26 @@
+# Build output
+build/
+**/build/
+bnn-experiments/bin/
+*.exe
+*.o
+*.obj
+*.a
+
+# Datasets: download them (see README.md). Only Tiny Shakespeare is included.
+bnn-experiments/data/*
+!bnn-experiments/data/tinyshakespeare.txt
+
+# Trained models: only the reference models are included
+*.btf
+*.bnn
+!bnn-experiments/shakespeare_3b_fixed.btf
+!bnn-experiments/models/mnist_1024x2_therm3_200ep.bnn
+
+# Editor and OS files
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Obsidian: personal workspace layout
+**/.obsidian/workspace*.json

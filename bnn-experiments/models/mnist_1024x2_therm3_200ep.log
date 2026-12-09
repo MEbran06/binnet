@@ -1,0 +1,205 @@
+network: 2352 1024 1024 40  | 3497984 weights, 429.0 KB packed + 4.1 KB thresholds
+lr 1/2^3, decay every 0, 3 bit(s) per pixel, surrogate selection, seed 1 | 50000 train / 10000 validation images
+epoch   1 (lr 1/2^3): val 91.10% (bits only 87.91%, 5.0% confused) | train(10k) 90.99% | 43s  *best
+epoch   2 (lr 1/2^3): val 92.54% (bits only 89.37%, 4.8% confused) | train(10k) 92.67% | 36s  *best
+epoch   3 (lr 1/2^3): val 93.17% (bits only 90.68%, 3.8% confused) | train(10k) 93.13% | 32s  *best
+epoch   4 (lr 1/2^3): val 94.13% (bits only 91.56%, 3.9% confused) | train(10k) 93.95% | 29s  *best
+epoch   5 (lr 1/2^3): val 94.43% (bits only 92.51%, 3.0% confused) | train(10k) 94.53% | 27s  *best
+epoch   6 (lr 1/2^3): val 94.33% (bits only 92.27%, 3.4% confused) | train(10k) 94.61% | 26s
+epoch   7 (lr 1/2^3): val 94.44% (bits only 92.10%, 3.7% confused) | train(10k) 94.82% | 25s  *best
+epoch   8 (lr 1/2^3): val 95.11% (bits only 92.76%, 3.4% confused) | train(10k) 95.50% | 24s  *best
+epoch   9 (lr 1/2^3): val 95.29% (bits only 93.39%, 2.9% confused) | train(10k) 95.76% | 23s  *best
+epoch  10 (lr 1/2^3): val 94.83% (bits only 92.79%, 3.3% confused) | train(10k) 95.59% | 23s
+epoch  11 (lr 1/2^3): val 95.51% (bits only 93.32%, 3.4% confused) | train(10k) 95.97% | 22s  *best
+epoch  12 (lr 1/2^3): val 94.89% (bits only 92.74%, 3.3% confused) | train(10k) 95.71% | 23s
+epoch  13 (lr 1/2^3): val 95.19% (bits only 92.73%, 3.6% confused) | train(10k) 95.90% | 23s
+epoch  14 (lr 1/2^3): val 95.09% (bits only 92.74%, 3.7% confused) | train(10k) 95.99% | 22s
+epoch  15 (lr 1/2^3): val 95.59% (bits only 93.45%, 3.2% confused) | train(10k) 96.21% | 21s  *best
+epoch  16 (lr 1/2^3): val 95.26% (bits only 92.99%, 3.5% confused) | train(10k) 96.30% | 23s
+epoch  17 (lr 1/2^3): val 95.12% (bits only 92.93%, 3.4% confused) | train(10k) 95.88% | 22s
+epoch  18 (lr 1/2^3): val 95.38% (bits only 92.98%, 3.5% confused) | train(10k) 96.21% | 22s
+epoch  19 (lr 1/2^3): val 95.48% (bits only 93.37%, 3.2% confused) | train(10k) 96.46% | 22s
+epoch  20 (lr 1/2^3): val 95.59% (bits only 93.56%, 3.0% confused) | train(10k) 96.61% | 22s
+epoch  21 (lr 1/2^3): val 95.57% (bits only 92.88%, 3.9% confused) | train(10k) 96.32% | 22s
+epoch  22 (lr 1/2^3): val 95.34% (bits only 93.23%, 3.3% confused) | train(10k) 96.15% | 21s
+epoch  23 (lr 1/2^3): val 95.70% (bits only 93.36%, 3.5% confused) | train(10k) 96.43% | 21s  *best
+epoch  24 (lr 1/2^3): val 95.53% (bits only 92.55%, 4.3% confused) | train(10k) 96.29% | 22s
+epoch  25 (lr 1/2^3): val 95.37% (bits only 93.46%, 3.0% confused) | train(10k) 96.56% | 21s
+epoch  26 (lr 1/2^3): val 95.50% (bits only 93.42%, 3.2% confused) | train(10k) 96.57% | 22s
+epoch  27 (lr 1/2^3): val 95.60% (bits only 93.39%, 3.2% confused) | train(10k) 96.64% | 22s
+epoch  28 (lr 1/2^3): val 95.70% (bits only 93.45%, 3.3% confused) | train(10k) 96.72% | 21s
+epoch  29 (lr 1/2^3): val 95.57% (bits only 93.60%, 2.9% confused) | train(10k) 96.55% | 21s
+epoch  30 (lr 1/2^3): val 95.55% (bits only 93.33%, 3.3% confused) | train(10k) 96.26% | 23s
+epoch  31 (lr 1/2^3): val 95.73% (bits only 93.16%, 3.5% confused) | train(10k) 96.72% | 20s  *best
+epoch  32 (lr 1/2^3): val 95.45% (bits only 93.11%, 3.4% confused) | train(10k) 96.70% | 22s
+epoch  33 (lr 1/2^3): val 95.37% (bits only 92.52%, 4.1% confused) | train(10k) 96.43% | 21s
+epoch  34 (lr 1/2^3): val 95.23% (bits only 93.23%, 3.2% confused) | train(10k) 96.16% | 21s
+epoch  35 (lr 1/2^3): val 95.58% (bits only 93.06%, 3.7% confused) | train(10k) 96.51% | 21s
+epoch  36 (lr 1/2^3): val 95.55% (bits only 93.24%, 3.5% confused) | train(10k) 96.66% | 20s
+epoch  37 (lr 1/2^3): val 95.74% (bits only 93.09%, 3.9% confused) | train(10k) 96.59% | 21s  *best
+epoch  38 (lr 1/2^3): val 95.70% (bits only 93.17%, 3.6% confused) | train(10k) 96.73% | 20s
+epoch  39 (lr 1/2^3): val 95.89% (bits only 93.90%, 3.0% confused) | train(10k) 96.77% | 20s  *best
+epoch  40 (lr 1/2^3): val 95.88% (bits only 93.84%, 2.9% confused) | train(10k) 96.90% | 21s
+epoch  41 (lr 1/2^3): val 95.74% (bits only 93.66%, 3.2% confused) | train(10k) 96.80% | 20s
+epoch  42 (lr 1/2^3): val 95.76% (bits only 93.20%, 3.7% confused) | train(10k) 96.85% | 19s
+epoch  43 (lr 1/2^3): val 95.80% (bits only 93.63%, 3.2% confused) | train(10k) 97.06% | 20s
+epoch  44 (lr 1/2^3): val 96.09% (bits only 93.69%, 3.4% confused) | train(10k) 97.07% | 19s  *best
+epoch  45 (lr 1/2^3): val 95.81% (bits only 93.67%, 3.3% confused) | train(10k) 97.27% | 19s
+epoch  46 (lr 1/2^3): val 96.06% (bits only 93.62%, 3.5% confused) | train(10k) 96.97% | 20s
+epoch  47 (lr 1/2^3): val 95.91% (bits only 93.95%, 3.1% confused) | train(10k) 97.21% | 20s
+epoch  48 (lr 1/2^3): val 95.75% (bits only 93.57%, 3.3% confused) | train(10k) 96.94% | 19s
+epoch  49 (lr 1/2^3): val 95.94% (bits only 93.24%, 3.8% confused) | train(10k) 96.92% | 19s
+epoch  50 (lr 1/2^3): val 96.00% (bits only 93.90%, 3.2% confused) | train(10k) 97.04% | 20s
+epoch  51 (lr 1/2^3): val 96.02% (bits only 93.45%, 3.6% confused) | train(10k) 97.02% | 20s
+epoch  52 (lr 1/2^3): val 95.96% (bits only 93.37%, 3.9% confused) | train(10k) 97.17% | 19s
+epoch  53 (lr 1/2^3): val 95.98% (bits only 93.36%, 3.8% confused) | train(10k) 97.28% | 19s
+epoch  54 (lr 1/2^3): val 95.87% (bits only 93.80%, 3.1% confused) | train(10k) 97.29% | 20s
+epoch  55 (lr 1/2^3): val 95.79% (bits only 93.14%, 3.9% confused) | train(10k) 97.09% | 19s
+epoch  56 (lr 1/2^3): val 96.09% (bits only 93.28%, 4.1% confused) | train(10k) 97.19% | 19s
+epoch  57 (lr 1/2^3): val 95.97% (bits only 93.53%, 3.6% confused) | train(10k) 97.15% | 20s
+epoch  58 (lr 1/2^3): val 95.83% (bits only 93.30%, 3.7% confused) | train(10k) 97.09% | 21s
+epoch  59 (lr 1/2^3): val 95.89% (bits only 93.58%, 3.5% confused) | train(10k) 97.14% | 21s
+epoch  60 (lr 1/2^3): val 95.83% (bits only 93.41%, 3.6% confused) | train(10k) 97.31% | 21s
+epoch  61 (lr 1/2^3): val 95.90% (bits only 93.05%, 4.1% confused) | train(10k) 97.17% | 21s
+epoch  62 (lr 1/2^3): val 95.75% (bits only 93.46%, 3.5% confused) | train(10k) 97.12% | 21s
+epoch  63 (lr 1/2^3): val 96.11% (bits only 93.56%, 3.7% confused) | train(10k) 97.23% | 21s  *best
+epoch  64 (lr 1/2^3): val 95.87% (bits only 93.58%, 3.3% confused) | train(10k) 97.06% | 23s
+epoch  65 (lr 1/2^3): val 96.05% (bits only 94.03%, 2.9% confused) | train(10k) 97.38% | 23s
+epoch  66 (lr 1/2^3): val 95.98% (bits only 93.55%, 3.5% confused) | train(10k) 97.13% | 24s
+epoch  67 (lr 1/2^3): val 95.77% (bits only 93.81%, 3.2% confused) | train(10k) 97.17% | 25s
+epoch  68 (lr 1/2^3): val 96.06% (bits only 94.02%, 3.0% confused) | train(10k) 97.21% | 21s
+epoch  69 (lr 1/2^3): val 95.73% (bits only 92.81%, 4.2% confused) | train(10k) 96.85% | 24s
+epoch  70 (lr 1/2^3): val 95.94% (bits only 93.45%, 3.6% confused) | train(10k) 97.02% | 23s
+epoch  71 (lr 1/2^3): val 95.89% (bits only 93.40%, 3.8% confused) | train(10k) 97.03% | 24s
+epoch  72 (lr 1/2^3): val 95.98% (bits only 93.89%, 3.3% confused) | train(10k) 97.13% | 21s
+epoch  73 (lr 1/2^3): val 96.09% (bits only 93.88%, 3.3% confused) | train(10k) 97.38% | 21s
+epoch  74 (lr 1/2^3): val 96.10% (bits only 93.84%, 3.4% confused) | train(10k) 97.30% | 23s
+epoch  75 (lr 1/2^3): val 95.92% (bits only 93.49%, 3.6% confused) | train(10k) 97.07% | 22s
+epoch  76 (lr 1/2^3): val 95.68% (bits only 93.01%, 4.0% confused) | train(10k) 96.89% | 22s
+epoch  77 (lr 1/2^3): val 95.63% (bits only 93.37%, 3.4% confused) | train(10k) 97.13% | 23s
+epoch  78 (lr 1/2^3): val 95.69% (bits only 93.52%, 3.3% confused) | train(10k) 96.94% | 21s
+epoch  79 (lr 1/2^3): val 95.79% (bits only 93.47%, 3.6% confused) | train(10k) 97.19% | 21s
+epoch  80 (lr 1/2^3): val 95.99% (bits only 93.47%, 3.5% confused) | train(10k) 97.29% | 21s
+epoch  81 (lr 1/2^3): val 95.96% (bits only 93.92%, 3.1% confused) | train(10k) 97.41% | 20s
+epoch  82 (lr 1/2^3): val 95.80% (bits only 93.56%, 3.5% confused) | train(10k) 97.38% | 21s
+epoch  83 (lr 1/2^3): val 96.07% (bits only 93.70%, 3.5% confused) | train(10k) 97.46% | 21s
+epoch  84 (lr 1/2^3): val 95.92% (bits only 93.46%, 3.6% confused) | train(10k) 97.22% | 21s
+epoch  85 (lr 1/2^3): val 96.01% (bits only 93.39%, 3.7% confused) | train(10k) 97.36% | 21s
+epoch  86 (lr 1/2^3): val 96.20% (bits only 94.03%, 3.0% confused) | train(10k) 97.58% | 21s  *best
+epoch  87 (lr 1/2^3): val 96.09% (bits only 94.06%, 3.1% confused) | train(10k) 97.65% | 19s
+epoch  88 (lr 1/2^3): val 95.83% (bits only 93.17%, 3.9% confused) | train(10k) 97.34% | 18s
+epoch  89 (lr 1/2^3): val 96.21% (bits only 93.95%, 3.4% confused) | train(10k) 97.58% | 18s  *best
+epoch  90 (lr 1/2^3): val 96.32% (bits only 94.29%, 2.9% confused) | train(10k) 97.77% | 18s  *best
+epoch  91 (lr 1/2^3): val 96.05% (bits only 93.94%, 3.3% confused) | train(10k) 97.46% | 18s
+epoch  92 (lr 1/2^3): val 96.23% (bits only 93.93%, 3.2% confused) | train(10k) 97.54% | 19s
+epoch  93 (lr 1/2^3): val 96.21% (bits only 93.95%, 3.2% confused) | train(10k) 97.65% | 18s
+epoch  94 (lr 1/2^3): val 96.11% (bits only 93.83%, 3.3% confused) | train(10k) 97.67% | 19s
+epoch  95 (lr 1/2^3): val 96.06% (bits only 93.66%, 3.4% confused) | train(10k) 97.57% | 18s
+epoch  96 (lr 1/2^3): val 96.00% (bits only 93.95%, 3.1% confused) | train(10k) 97.55% | 18s
+epoch  97 (lr 1/2^3): val 96.15% (bits only 94.15%, 3.0% confused) | train(10k) 97.51% | 18s
+epoch  98 (lr 1/2^3): val 96.12% (bits only 94.13%, 3.0% confused) | train(10k) 97.42% | 17s
+epoch  99 (lr 1/2^3): val 96.15% (bits only 93.91%, 3.4% confused) | train(10k) 97.64% | 19s
+epoch 100 (lr 1/2^3): val 96.32% (bits only 93.66%, 3.7% confused) | train(10k) 97.60% | 19s
+epoch 101 (lr 1/2^3): val 96.12% (bits only 93.95%, 3.3% confused) | train(10k) 97.57% | 19s
+epoch 102 (lr 1/2^3): val 96.19% (bits only 93.76%, 3.7% confused) | train(10k) 97.54% | 20s
+epoch 103 (lr 1/2^3): val 96.56% (bits only 94.71%, 2.8% confused) | train(10k) 97.62% | 19s  *best
+epoch 104 (lr 1/2^3): val 96.05% (bits only 93.82%, 3.3% confused) | train(10k) 97.57% | 19s
+epoch 105 (lr 1/2^3): val 96.15% (bits only 93.94%, 3.2% confused) | train(10k) 97.42% | 18s
+epoch 106 (lr 1/2^3): val 96.01% (bits only 93.86%, 3.3% confused) | train(10k) 97.50% | 18s
+epoch 107 (lr 1/2^3): val 96.34% (bits only 93.81%, 3.6% confused) | train(10k) 97.49% | 19s
+epoch 108 (lr 1/2^3): val 96.16% (bits only 94.29%, 2.9% confused) | train(10k) 97.75% | 18s
+epoch 109 (lr 1/2^3): val 96.27% (bits only 93.55%, 3.8% confused) | train(10k) 97.95% | 17s
+epoch 110 (lr 1/2^3): val 96.26% (bits only 93.53%, 3.9% confused) | train(10k) 97.60% | 17s
+epoch 111 (lr 1/2^3): val 96.14% (bits only 93.99%, 3.1% confused) | train(10k) 97.54% | 18s
+epoch 112 (lr 1/2^3): val 96.06% (bits only 93.92%, 3.2% confused) | train(10k) 97.59% | 18s
+epoch 113 (lr 1/2^3): val 96.51% (bits only 94.64%, 2.7% confused) | train(10k) 97.85% | 17s
+epoch 114 (lr 1/2^3): val 96.40% (bits only 93.68%, 3.7% confused) | train(10k) 97.82% | 17s
+epoch 115 (lr 1/2^3): val 96.34% (bits only 94.28%, 3.0% confused) | train(10k) 97.93% | 17s
+epoch 116 (lr 1/2^3): val 96.28% (bits only 94.19%, 3.2% confused) | train(10k) 97.82% | 17s
+epoch 117 (lr 1/2^3): val 96.15% (bits only 94.15%, 3.0% confused) | train(10k) 97.92% | 17s
+epoch 118 (lr 1/2^3): val 96.24% (bits only 94.03%, 3.2% confused) | train(10k) 97.84% | 17s
+epoch 119 (lr 1/2^3): val 96.28% (bits only 94.38%, 2.9% confused) | train(10k) 97.83% | 16s
+epoch 120 (lr 1/2^3): val 96.34% (bits only 94.01%, 3.4% confused) | train(10k) 97.98% | 17s
+epoch 121 (lr 1/2^3): val 96.10% (bits only 94.15%, 3.1% confused) | train(10k) 97.72% | 16s
+epoch 122 (lr 1/2^3): val 96.46% (bits only 94.72%, 2.8% confused) | train(10k) 97.86% | 16s
+epoch 123 (lr 1/2^3): val 96.64% (bits only 94.68%, 3.0% confused) | train(10k) 98.15% | 15s  *best
+epoch 124 (lr 1/2^3): val 96.52% (bits only 94.31%, 3.0% confused) | train(10k) 98.15% | 16s
+epoch 125 (lr 1/2^3): val 96.63% (bits only 94.49%, 3.0% confused) | train(10k) 98.17% | 16s
+epoch 126 (lr 1/2^3): val 96.85% (bits only 94.86%, 2.9% confused) | train(10k) 98.14% | 16s  *best
+epoch 127 (lr 1/2^3): val 96.21% (bits only 94.24%, 3.0% confused) | train(10k) 98.02% | 15s
+epoch 128 (lr 1/2^3): val 96.71% (bits only 94.57%, 3.0% confused) | train(10k) 98.19% | 16s
+epoch 129 (lr 1/2^3): val 96.62% (bits only 94.63%, 2.9% confused) | train(10k) 98.11% | 16s
+epoch 130 (lr 1/2^3): val 96.46% (bits only 94.04%, 3.5% confused) | train(10k) 98.01% | 16s
+epoch 131 (lr 1/2^3): val 96.68% (bits only 94.55%, 3.1% confused) | train(10k) 98.34% | 15s
+epoch 132 (lr 1/2^3): val 96.69% (bits only 95.07%, 2.5% confused) | train(10k) 98.38% | 16s
+epoch 133 (lr 1/2^3): val 96.66% (bits only 94.85%, 2.7% confused) | train(10k) 98.34% | 16s
+epoch 134 (lr 1/2^3): val 96.64% (bits only 94.52%, 3.0% confused) | train(10k) 98.18% | 16s
+epoch 135 (lr 1/2^3): val 96.71% (bits only 94.56%, 2.9% confused) | train(10k) 98.13% | 16s
+epoch 136 (lr 1/2^3): val 96.67% (bits only 94.32%, 3.3% confused) | train(10k) 98.41% | 15s
+epoch 137 (lr 1/2^3): val 96.46% (bits only 94.55%, 2.8% confused) | train(10k) 98.31% | 15s
+epoch 138 (lr 1/2^3): val 96.44% (bits only 93.94%, 3.5% confused) | train(10k) 98.32% | 15s
+epoch 139 (lr 1/2^3): val 96.57% (bits only 94.59%, 2.9% confused) | train(10k) 98.33% | 15s
+epoch 140 (lr 1/2^3): val 96.68% (bits only 94.86%, 2.6% confused) | train(10k) 98.30% | 16s
+epoch 141 (lr 1/2^3): val 96.62% (bits only 94.85%, 2.6% confused) | train(10k) 98.49% | 16s
+epoch 142 (lr 1/2^3): val 96.58% (bits only 94.57%, 2.9% confused) | train(10k) 98.43% | 15s
+epoch 143 (lr 1/2^3): val 96.72% (bits only 94.77%, 2.8% confused) | train(10k) 98.39% | 15s
+epoch 144 (lr 1/2^3): val 96.66% (bits only 94.77%, 3.0% confused) | train(10k) 98.42% | 15s
+epoch 145 (lr 1/2^3): val 96.74% (bits only 94.98%, 2.6% confused) | train(10k) 98.52% | 15s
+epoch 146 (lr 1/2^3): val 96.79% (bits only 94.62%, 3.0% confused) | train(10k) 98.55% | 15s
+epoch 147 (lr 1/2^3): val 96.61% (bits only 94.60%, 2.9% confused) | train(10k) 98.54% | 15s
+epoch 148 (lr 1/2^3): val 96.75% (bits only 94.58%, 3.0% confused) | train(10k) 98.58% | 15s
+epoch 149 (lr 1/2^3): val 96.72% (bits only 94.76%, 2.9% confused) | train(10k) 98.45% | 15s
+epoch 150 (lr 1/2^3): val 96.54% (bits only 94.35%, 3.1% confused) | train(10k) 98.44% | 15s
+epoch 151 (lr 1/2^3): val 96.94% (bits only 94.98%, 2.7% confused) | train(10k) 98.60% | 15s  *best
+epoch 152 (lr 1/2^3): val 96.61% (bits only 94.61%, 3.0% confused) | train(10k) 98.26% | 15s
+epoch 153 (lr 1/2^3): val 96.96% (bits only 95.02%, 2.8% confused) | train(10k) 98.47% | 15s  *best
+epoch 154 (lr 1/2^3): val 96.77% (bits only 94.99%, 2.7% confused) | train(10k) 98.57% | 15s
+epoch 155 (lr 1/2^3): val 96.80% (bits only 95.00%, 2.7% confused) | train(10k) 98.60% | 15s
+epoch 156 (lr 1/2^3): val 96.74% (bits only 94.41%, 3.3% confused) | train(10k) 98.63% | 15s
+epoch 157 (lr 1/2^3): val 96.74% (bits only 94.75%, 2.8% confused) | train(10k) 98.60% | 15s
+epoch 158 (lr 1/2^3): val 96.74% (bits only 94.58%, 3.2% confused) | train(10k) 98.60% | 15s
+epoch 159 (lr 1/2^3): val 96.80% (bits only 94.69%, 3.2% confused) | train(10k) 98.81% | 15s
+epoch 160 (lr 1/2^3): val 96.80% (bits only 94.28%, 3.5% confused) | train(10k) 98.77% | 15s
+epoch 161 (lr 1/2^3): val 96.98% (bits only 94.77%, 3.1% confused) | train(10k) 98.48% | 15s  *best
+epoch 162 (lr 1/2^3): val 96.81% (bits only 94.75%, 2.8% confused) | train(10k) 98.58% | 16s
+epoch 163 (lr 1/2^3): val 96.88% (bits only 94.92%, 2.8% confused) | train(10k) 98.71% | 15s
+epoch 164 (lr 1/2^3): val 96.44% (bits only 94.01%, 3.4% confused) | train(10k) 98.24% | 15s
+epoch 165 (lr 1/2^3): val 96.59% (bits only 94.60%, 2.9% confused) | train(10k) 98.55% | 15s
+epoch 166 (lr 1/2^3): val 96.53% (bits only 94.53%, 3.0% confused) | train(10k) 98.63% | 15s
+epoch 167 (lr 1/2^3): val 96.83% (bits only 95.22%, 2.5% confused) | train(10k) 98.48% | 16s
+epoch 168 (lr 1/2^3): val 96.92% (bits only 95.11%, 2.6% confused) | train(10k) 98.57% | 16s
+epoch 169 (lr 1/2^3): val 96.69% (bits only 94.60%, 3.0% confused) | train(10k) 98.61% | 15s
+epoch 170 (lr 1/2^3): val 96.90% (bits only 94.79%, 3.2% confused) | train(10k) 98.67% | 15s
+epoch 171 (lr 1/2^3): val 96.76% (bits only 94.79%, 3.0% confused) | train(10k) 98.62% | 15s
+epoch 172 (lr 1/2^3): val 96.81% (bits only 94.81%, 2.9% confused) | train(10k) 98.62% | 15s
+epoch 173 (lr 1/2^3): val 96.85% (bits only 94.98%, 2.8% confused) | train(10k) 98.68% | 15s
+epoch 174 (lr 1/2^3): val 96.74% (bits only 94.61%, 3.0% confused) | train(10k) 98.64% | 15s
+epoch 175 (lr 1/2^3): val 96.91% (bits only 94.85%, 3.0% confused) | train(10k) 98.58% | 14s
+epoch 176 (lr 1/2^3): val 96.85% (bits only 95.05%, 2.7% confused) | train(10k) 98.68% | 15s
+epoch 177 (lr 1/2^3): val 96.84% (bits only 94.99%, 2.6% confused) | train(10k) 98.63% | 15s
+epoch 178 (lr 1/2^3): val 96.92% (bits only 95.13%, 2.8% confused) | train(10k) 98.67% | 15s
+epoch 179 (lr 1/2^3): val 96.88% (bits only 95.28%, 2.5% confused) | train(10k) 98.64% | 15s
+epoch 180 (lr 1/2^3): val 96.75% (bits only 94.63%, 3.0% confused) | train(10k) 98.65% | 16s
+epoch 181 (lr 1/2^3): val 96.90% (bits only 94.79%, 2.9% confused) | train(10k) 98.72% | 15s
+epoch 182 (lr 1/2^3): val 96.70% (bits only 94.42%, 3.3% confused) | train(10k) 98.55% | 15s
+epoch 183 (lr 1/2^3): val 96.52% (bits only 94.60%, 2.9% confused) | train(10k) 98.59% | 16s
+epoch 184 (lr 1/2^3): val 96.90% (bits only 94.73%, 3.0% confused) | train(10k) 98.66% | 15s
+epoch 185 (lr 1/2^3): val 96.72% (bits only 94.66%, 3.0% confused) | train(10k) 98.51% | 15s
+epoch 186 (lr 1/2^3): val 96.89% (bits only 94.96%, 2.7% confused) | train(10k) 98.64% | 15s
+epoch 187 (lr 1/2^3): val 96.66% (bits only 94.76%, 2.9% confused) | train(10k) 98.62% | 15s
+epoch 188 (lr 1/2^3): val 96.94% (bits only 94.64%, 3.3% confused) | train(10k) 98.66% | 15s
+epoch 189 (lr 1/2^3): val 96.71% (bits only 94.80%, 2.9% confused) | train(10k) 98.67% | 15s
+epoch 190 (lr 1/2^3): val 97.04% (bits only 94.98%, 3.0% confused) | train(10k) 98.75% | 14s  *best
+epoch 191 (lr 1/2^3): val 96.89% (bits only 94.89%, 2.8% confused) | train(10k) 98.48% | 16s
+epoch 192 (lr 1/2^3): val 96.89% (bits only 95.02%, 2.8% confused) | train(10k) 98.59% | 15s
+epoch 193 (lr 1/2^3): val 96.82% (bits only 94.85%, 2.9% confused) | train(10k) 98.78% | 15s
+epoch 194 (lr 1/2^3): val 97.08% (bits only 95.01%, 2.8% confused) | train(10k) 98.66% | 14s  *best
+epoch 195 (lr 1/2^3): val 96.79% (bits only 95.12%, 2.6% confused) | train(10k) 98.65% | 16s
+epoch 196 (lr 1/2^3): val 96.98% (bits only 94.90%, 3.0% confused) | train(10k) 98.80% | 15s
+epoch 197 (lr 1/2^3): val 96.93% (bits only 95.26%, 2.6% confused) | train(10k) 98.77% | 15s
+epoch 198 (lr 1/2^3): val 97.09% (bits only 94.74%, 3.3% confused) | train(10k) 98.89% | 15s  *best
+epoch 199 (lr 1/2^3): val 97.04% (bits only 94.82%, 3.1% confused) | train(10k) 98.93% | 15s
+epoch 200 (lr 1/2^3): val 97.02% (bits only 95.25%, 2.6% confused) | train(10k) 98.73% | 14s
+
+best validation 97.09% at epoch 198, saved to mlp_1024x2_therm3_200ep.bnn
+TEST accuracy of that model (loaded from the file): 96.87% (bits only 94.26%, 3.5% confused)
