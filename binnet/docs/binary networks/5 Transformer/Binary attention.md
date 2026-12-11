@@ -56,10 +56,8 @@ The mixing layer passes votes to $a_t$ ([[Votes]]). From there:
 
 ## Two training details that matter
 
-> [!important] Distance scores move by agreement, not by sign
-> One $\text{rel}[d]$ is shared by thousands of pairs per batch. If it moves one full step by the *sign* of their summed votes, a lean of only 53/47 (undetectable in any single batch) still adds up to the maximum score over a run: before this was fixed, 10 of 12 heads ended with the maximum bonus for distance 0 and read only their own position. Now each entry moves by
-> $$\frac{\sum \text{votes}}{\sum \lvert\text{votes}\rvert} \in [-1, +1] \text{ steps}$$
-> with the fraction carried over to the next batch. Strong agreement moves at full speed; a near-tie barely moves. See [[Design principles]].
+> [!important] Distance scores move one step by the sign of their summed votes
+> One $\text{rel}[d]$ is shared by thousands of pairs per batch; each batch it moves one step (1/8 score unit) by the sign of their summed votes. An early version of this rule ended with 10 of 12 heads at the maximum bonus for distance 0, reading only their own position. That was blamed on the sign rule and replaced by a step of $\sum v / \sum \lvert v\rvert$, but the cause was the rounding bias described next. Under the agreement-share step the scores stayed within a few units of 0: no head learned to read the previous token. With symmetric rounding and the sign step, 1-block models grow heads that put 55–80% of their weight on the previous token, attention contributes about 3× as much (0.08 vs 0.03 bits/char), and no head saturates at distance 0. In a 3-block model one last-block head does sit at the distance-0 cap, but it is a *feature head*: forcing it to read only its own position changes nothing (2.537 vs 2.538), so it computes extra features of the current token, not context. See [[Design principles]].
 
 > [!important] Scaling votes must round symmetrically
 > Three kinds of votes are scaled down by powers of two in integer arithmetic: the score votes ($2^7$), the votes on the bits of $a_t$ after their surrogate weighting ($2^{12}$), and the value votes ($2^4$). A binary shift `x >> k` rounds toward $-\infty$: $-0.3$ becomes $-1$ while $+0.3$ becomes $0$, a bias of about $-0.5$ per vote. On the distance scores this bias measured **3× the true sum** of the votes and pushed every score down; on values it pushed bits toward 0 until values became nearly constant. All three now round to nearest, the same both ways, and the distance scores sum the unscaled votes.

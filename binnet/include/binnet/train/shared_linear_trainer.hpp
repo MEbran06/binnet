@@ -683,7 +683,8 @@ private:
         }
     }
 
-    // The deferred immediate rule on row i's integer counts: as apply_net_steps.
+    // The deferred immediate rule on row i's integer counts: |2u - n| / per_ steps toward the
+    // winner, each with probability 1/2^lr_shift; the fraction is one more step at random.
     void apply_net_steps_row(int i, const uint16_t* row, Rng& rng) {
         {
             const long n = n_[i];
@@ -702,6 +703,22 @@ private:
                         const int bit = ctz32(flipped);
                         flipped &= flipped - 1;
                         flip_transposed(i, k * 32 + bit);
+                    }
+                }
+                // The remainder of |2u - n| / per_ is one more step with probability remainder / per_,
+                // so the expected number of steps is exactly |2u - n| / per_. (Rounding down instead
+                // dropped every net count below per_ each batch: a bias against rare rows and weak
+                // signals, worth 0.03-0.06 bits/char on a frozen-feature output layer.)
+                if (per_ > 1) {
+                    uint32_t eu = 0, ed = 0;
+                    for (int l = 0; l < 32; ++l) {
+                        if (!((lanes >> l) & 1u)) continue;
+                        const long net = 2L * row[k * 32 + l] - n, a = net < 0 ? -net : net, rem = a % per_;
+                        if (rem && (long)rng.below((uint32_t)per_) < rem) { if (net > 0) eu |= 1u << l; else ed |= 1u << l; }
+                    }
+                    if (eu | ed) {
+                        uint32_t flipped = opt_.nudge((size_t)i * wpr_ + k, eu, eu | ed, rng);
+                        while (flipped) { const int bit = ctz32(flipped); flipped &= flipped - 1; flip_transposed(i, k * 32 + bit); }
                     }
                 }
             }

@@ -375,8 +375,8 @@ int main(int argc, char** argv) {
     }
     model.out.randomize(seed * 5 + 4);
     // Learned relative-position scores (T5-style): each head adds rel[t - u] (integers,
-    // in 1/8 score units, within +-64 units) to its scores; an entry moves by the share
-    // of agreeing score votes of all pairs at its distance (up to one step; see apply_rel).
+    // in 1/8 score units, within +-64 units) to its scores; an entry moves one step by the
+    // sign of the summed score votes of all pairs at its distance (see apply_rel).
     model.rel.assign(nblk, std::vector<std::vector<int>>(nh, std::vector<int>(S, 0)));
     if (omlp) model.mlp.randomize(seed * 17 + 3);
     if (codes_out) model.obias.assign(classes, 0);             // fixed point: 1/256 score units
@@ -462,7 +462,7 @@ int main(int argc, char** argv) {
         std::vector<int> as, aacc;                                  // attention: scores, weighted sums
     };
     struct TrainSet { std::vector<std::vector<TrainerPtr>> tq, tk, tv; std::vector<TrainerPtr> th, tf1, tf2, tg; TrainerPtr tout, tmlp;
-                      std::vector<std::vector<std::vector<int64_t>>> racc, rabs; std::vector<int64_t> eacc, obacc, oacc;   // rabs: the votes' sizes; oacc: the output codes' votes
+                      std::vector<std::vector<std::vector<int64_t>>> racc; std::vector<int64_t> eacc, obacc, oacc;   // oacc: the output codes' votes
                       Scratch sc;
                       double pt[8] = {0, 0, 0, 0, 0, 0, 0, 0}; long pn = 0; };   // diag_time timers
     std::vector<TrainSet> sets(nthreads);
@@ -484,7 +484,6 @@ int main(int argc, char** argv) {
         ts.tout.reset(new SharedLinearTrainer(model.out, codes_out ? sco : so));
         if (omlp) ts.tmlp.reset(new SharedLinearTrainer(model.mlp, sc));
         ts.racc.assign(nblk, std::vector<std::vector<int64_t>>(nh, std::vector<int64_t>(S, 0)));
-        ts.rabs = ts.racc;
         ts.eacc.assign((size_t)classes * input_bits, 0);
         if (untie) ts.oacc.assign((size_t)classes * input_bits, 0);
         if (codes_out) ts.obacc.assign(classes, 0);
@@ -838,29 +837,21 @@ int main(int argc, char** argv) {
                 }
         }
     };
-    // A distance score moves by the share of its votes that agree: (sum of the votes) /
-    // (sum of their sizes), between -1 and +1 step (1/8 score unit), the fraction
-    // carried over. (One step by the sign of the sum, however close the votes, turned
-    // a lean of ~53/47, invisible in any single batch, into the maximum score: 10 of
-    // 12 heads then read only their own position.)
-    std::vector<double> rfrac((size_t)nblk * nh * S, 0.0);
+    // A distance score moves one step (1/8 score unit) by the sign of its summed votes.
+    // (Heads once locked onto their own position under this rule; the cause was the
+    // votes' rounding toward -inf, since fixed by symmetric rounding. A step scaled by
+    // the share of agreeing votes instead kept the scores near 0: no head learned to
+    // read the previous token, and attention added a third as much.)
     auto apply_rel = [&](TrainSet& ts) {
         std::lock_guard<std::mutex> lk(relmu);
         for (int l = 0; l < nblk; ++l)
             for (int h = 0; h < nh; ++h)
                 for (int d = 0; d < S; ++d) {
                     int64_t& a = ts.racc[l][h][d];
-                    int64_t& z = ts.rabs[l][h][d];
-                    if (!z) continue;
-                    double& fr = rfrac[((size_t)l * nh + h) * S + d];
-                    fr += (double)a / (double)z;
-                    a = 0; z = 0;
-                    const int n = (int)fr;                     // whole steps; the rest carries over
-                    if (!n) continue;
-                    fr -= n;
+                    if (!a) continue;
                     int& b = model.rel[l][h][d];
-                    const int nb = std::max(-512, std::min(512, b + n));
-                    __atomic_store_n(&b, nb, __ATOMIC_RELAXED);
+                    __atomic_store_n(&b, std::max(-512, std::min(512, b + (a > 0 ? 1 : -1))), __ATOMIC_RELAXED);
+                    a = 0;
                 }
     };
 
@@ -1084,7 +1075,7 @@ int main(int argc, char** argv) {
                         // ~ p_u (a_u - mean). The distance scores sum it unscaled; q and k get it /128.
                         const int64_t raw = (int64_t)Wh[t][j].second * (alw[j] - mean);
                         if (!raw) continue;
-                        ts.racc[l][h][t - u] += raw; ts.rabs[l][h][t - u] += raw < 0 ? -raw : raw;
+                        ts.racc[l][h][t - u] += raw;
                         const int64_t sv = rdiv2(raw, 7);
                         if (!sv) continue;
                         qany = true;
@@ -1267,7 +1258,6 @@ int main(int argc, char** argv) {
             for (int w = 1; w < nthreads; ++w) {
                 for (int l = 0; l < nblk; ++l) for (int h = 0; h < nh; ++h) for (int d = 0; d < S; ++d) {
                     sets[0].racc[l][h][d] += sets[w].racc[l][h][d]; sets[w].racc[l][h][d] = 0;
-                    sets[0].rabs[l][h][d] += sets[w].rabs[l][h][d]; sets[w].rabs[l][h][d] = 0;
                 }
                 if (codes_out) for (int c = 0; c < classes; ++c) { sets[0].obacc[c] += sets[w].obacc[c]; sets[w].obacc[c] = 0; }
             }

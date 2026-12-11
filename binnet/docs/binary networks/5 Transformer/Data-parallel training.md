@@ -15,7 +15,7 @@ The transformer trains on **batches of 16 sequences**. Within a batch the weight
 1. The batch's sequences are split over the CPU threads. Each thread has its own **trainer set**: for every layer, a record of which rows were trained, toward which target, at which positions, with which inputs. Nothing changes the weights during the batch, so every thread sees exactly the weights every other thread sees.
 2. At the batch end, the records are **counted**: for every weight, how many trained positions wanted it to be 1 and how many wanted 0. The counting is bit-sliced and split by rows over all threads.
 3. Each **batched** layer moves every weight one counter step toward its majority.
-4. Each **immediate** layer (the output layer) would normally have stepped after every vote. Instead, with $u$ votes for 1 and $n-u$ for 0 over the batch, its counter takes $\lvert 2u - n\rvert / G$ steps toward the winner for a batch of $G$ sequences.
+4. Each **immediate** layer (the output layer) would normally have stepped after every vote. Instead, with $u$ votes for 1 and $n-u$ for 0 over the batch, its counter takes $\lvert 2u - n\rvert / G$ steps toward the winner for a batch of $G$ sequences. The fraction becomes one more step with that probability, so the expected number of steps is exact. (Rounded down, every net count below $G$ was lost each batch: a bias against rare outputs and weak signals.)
 5. **Thresholds** and other per-step changes are **averaged over the batch**: each moves by its collected change divided by $G$, with the remainder carried over.
 6. Embedding, output-code, distance-score and bias votes are applied once from their batch sums.
 

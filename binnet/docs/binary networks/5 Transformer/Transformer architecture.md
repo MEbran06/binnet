@@ -50,7 +50,7 @@ Note the **direct path** from the token code to the output: the model can predic
 | q, k, v, mixing, MLP layers | surrogate | Balance | batched majority ([[Batched votes for shared weights]]) |
 | output layer | every voted output, with probability $\lvert v\rvert/64$ | ErrorDriven | per vote, collected as net steps per batch |
 | embeddings, output codes | — | — | int8 counters, sign of summed votes |
-| distance scores | — | — | agreement share, fraction carried |
+| distance scores | — | — | one step by the sign of the summed votes |
 | token biases | — | — | cross-entropy gradient, averaged per batch |
 
 ## Size

@@ -27,13 +27,13 @@ Balance thresholds keep hidden neurons informative and alive. A neuron meant to 
 In a batch trained against frozen weights, small per-step changes lose their feedback and land together. Divide them by the batch size.
 *Learned from:* thresholds that swung between "always" and "never" firing when their batch changes were summed. → [[Data-parallel training]]
 
-### 6. A number shared across many positions moves by agreement, not by sign
-A single integer (a threshold, a distance score) shared by thousands of positions should move by $\sum v / \sum \lvert v\rvert$, not one full step by the sign of $\sum v$. The sign of a large sum amplifies any small bias: a 53/47 lean, invisible in any single batch, still drives the value to its limit over a run. With pure noise, full steps make it wander.
-*Learned from:* distance scores that saturated so that 10 of 12 attention heads only read their own position; switch thresholds that wandered until stuck at 0% or 100%. → [[Binary attention]]
+### 6. When a shared value runs to its limit, look for a bias in its votes before changing its step rule
+A single integer shared by thousands of positions (a distance score) moves one step by the sign of its summed votes. The sign of a large sum amplifies any *systematic* bias in the votes, so a value stuck at its limit usually means biased votes, not a bad step rule. Making the step shrink with disagreement ($\sum v / \sum \lvert v\rvert$) hides the symptom and freezes the value: real but noisy signals stop moving it too.
+*Learned from:* distance scores that saturated so that 10 of 12 heads read only their own position. We first switched to agreement-share steps; the scores then stayed near 0, no head learned to read the previous token, and attention contributed a third as much. The real cause was the rounding bias of principle 7. With symmetric rounding, the sign step learns previous-token heads and no head saturates at distance 0. → [[Binary attention]]
 
-### 7. Scaling a vote must round symmetrically
-`x >> k` rounds toward $-\infty$ and adds about $-0.5$ to every negative vote. Summed over many small votes, that bias can be larger than the signal.
-*Learned from:* measured at 3× the true sum of the distance-score votes; it pushed every distance score down and made attention values nearly constant. → [[Binary attention]]
+### 7. Every rounding must be unbiased
+`x >> k` rounds toward $-\infty$ and adds about $-0.5$ to every negative vote; summed over many small votes, that bias can be larger than the signal. Scaled votes round to nearest, the same both ways. A count of steps ($\lvert\text{net}\rvert / G$) must not be rounded down either: the fraction becomes one more step with that probability, so the expected number of steps is exact.
+*Learned from:* the shift bias measured at 3× the true sum of the distance-score votes; it pushed every distance score down and made attention values nearly constant. → [[Binary attention]]. Rounding the output layer's batched steps down discarded every net count below 16 per batch, a bias against rare outputs worth 0.03–0.06 bits/char on frozen features. → [[Data-parallel training]]
 
 ### 8. Votes from two paths must be on the same scale before they are added
 Rescale to the receiving layer's own vote size.
