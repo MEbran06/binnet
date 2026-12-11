@@ -1,0 +1,3 @@
+# Data must be byte-exact on every OS: Windows line endings add a free "\r" before every
+# newline, which changes the tokens and lowers bits/char without the model getting better.
+bnn-experiments/data/*.txt -text
