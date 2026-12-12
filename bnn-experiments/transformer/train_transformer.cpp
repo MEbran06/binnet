@@ -192,7 +192,7 @@ int main(int argc, char** argv) {
     // ---------------------------------------------------------------- options
     static const char* const known[] = {"data", "epochs", "sched", "patience", "resid", "gate", "hidden", "heads", "adim", "blocks", "ebits", "vocab", "out", "omlp",
                                         "threads", "batch", "lr", "olr", "seed", "sample", "save",
-                                        "diag_seqs", "diag_noattn", "diag_attn", "diag_time", "diag_atau"};
+                                        "diag_seqs", "diag_noattn", "diag_attn", "diag_time", "diag_atau", "diag_memo"};
     std::map<std::string, std::string> opt;
     for (int i = 1; i < argc; ++i) {
         std::string s = argv[i];
@@ -318,6 +318,9 @@ int main(int argc, char** argv) {
     const int embfix = std::min(64, input_bits);
     const int adiag = std::max(0, geti("diag_attn", 0));       // diagnostic: attention report windows
     const int prof = geti("diag_time", 0);                     // diagnostic: where the training time goes
+    // diag_memo=1: memorisation test. Reports the training loss at its own best temperature and keeps
+    // the last epoch's model rather than the best on validation (on random text, validation never improves).
+    const bool memo = geti("diag_memo", 0) != 0;
     const int dm = hidden, S = warm + T;
     const int ofan = dm + input_bits;                          // the tree reads [h ; token code]
     const int mtrain = 128;                                    // the tree's training m (temperature)
@@ -1312,13 +1315,18 @@ int main(int argc, char** argv) {
             int bk = 0;
             for (int k = 1; k < (int)temps.size(); ++k) if (ev.bpc[k] < ev.bpc[bk]) bk = k;
             const auto evt = eval_codes(model, 0, std::min<size_t>(50000, tr_end));
-            const bool imp = -ev.bpc[bk] > best_sel;
-            if (imp) { best_sel = -ev.bpc[bk]; best = model; best_epoch = e; }
+            const bool imp = memo || -ev.bpc[bk] > best_sel;
+            if (imp) { best_sel = std::max(best_sel, -ev.bpc[bk]); best = model; best_epoch = e; }
             sched->epoch_end(ev.bpc[bk]);
             const double ep_len = elapsed() - last_end; last_end = elapsed(); longest = std::max(longest, ep_len);
             const long left = (long)(sched->epochs_left() * elapsed() / std::max(1, e));
             printf("epoch %2d: val %.2f%% | train %.2f%% | val %.3f bits/char (%.3f at the best temperature, %.3gx; train %.3f) | %.0fs | left ~%ldh%02ldm%s\n",
                    e, ev.acc, evt.acc, ev.bpc[6], ev.bpc[bk], temps[bk] / otemp, evt.bpc[bk], elapsed(), left / 3600, left % 3600 / 60, imp ? "  *best" : "");
+            if (memo) {
+                int tk = 0;
+                for (int k = 1; k < (int)temps.size(); ++k) if (evt.bpc[k] < evt.bpc[tk]) tk = k;
+                printf("  memo: training text (first 50000 tokens) %.4f bits/char at %.3gx the training temperature\n", evt.bpc[tk], temps[tk] / otemp);
+            }
             if (gate) {
                 printf("  gates on (share of validation positions), per block:");
                 for (int l = 0; l < nblk; ++l) {
