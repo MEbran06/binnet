@@ -192,7 +192,7 @@ int main(int argc, char** argv) {
     // ---------------------------------------------------------------- options
     static const char* const known[] = {"data", "epochs", "sched", "patience", "resid", "gate", "hidden", "heads", "adim", "blocks", "ebits", "vocab", "out", "omlp",
                                         "threads", "batch", "lr", "olr", "seed", "sample", "save",
-                                        "diag_seqs", "diag_noattn", "diag_attn", "diag_time"};
+                                        "diag_seqs", "diag_noattn", "diag_attn", "diag_time", "diag_atau"};
     std::map<std::string, std::string> opt;
     for (int i = 1; i < argc; ++i) {
         std::string s = argv[i];
@@ -305,7 +305,9 @@ int main(int argc, char** argv) {
     const int dh = ad / nh;                                    // q/k/v bits per head
     // Scores of random dh-bit vectors spread like sqrt(dh), so the attention
     // temperature shrinks with the head size: 8 at 256 bits.
-    const int atau = std::max(1, (int)std::lround(8.0 * std::sqrt((double)dh / 256)));
+    // diag_atau=N: diagnostic override of the attention softmax step (weights halve every N score points)
+    const int atau = opt.count("diag_atau") ? std::max(1, geti("diag_atau", 4))
+                                           : std::max(1, (int)std::lround(8.0 * std::sqrt((double)dh / 256)));
     const int wlev = 8;                                        // attention weight levels: 2^7 .. 2^0
     const bool aoff = geti("diag_noattn", 0) != 0;            // diagnostic: attention output fixed at 0
     // Learned token embeddings. Each token's code (input_bits bits, starting from a
