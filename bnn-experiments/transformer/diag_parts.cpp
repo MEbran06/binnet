@@ -65,6 +65,8 @@ static void forward(const tfm::Model& m, const std::vector<int>& cs, const Abl& 
             if (hook) (*hook)(l, h, w);
         }
         for (int t = 0; t < n; ++t) {
+            if (t > 0) std::swap(w.xprev, w.xcur);       // w.x[t] is overwritten below: keep x_{t-1}
+            w.xcur = w.x[t];
             w.heads.reset(m.ad);
             for (int h = 0; h < m.nh; ++h)
                 for (int b = 0; b < dh; ++b) if (w.ah[h][t].get(b)) w.heads.set(h * dh + b, true);
@@ -72,9 +74,12 @@ static void forward(const tfm::Model& m, const std::vector<int>& cs, const Abl& 
             for (int h = 0; h < m.nh; ++h)
                 if (ab.head[l][h]) for (int b = h * dh; b < (h + 1) * dh; ++b) w.heads.set(b, K->heads[l].get(b));
             tr.heads[l][t] = w.heads;
-            concat_into(w.cat, w.x[t], w.heads);
+            if (B.tshift) {                               // token shift: [x_t ; heads ; x_{t-1}]
+                concat_into(w.cat1, w.x[t], w.heads);
+                concat_into(w.cat, w.cat1, t > 0 ? w.xprev : w.xcur);
+            } else concat_into(w.cat, w.x[t], w.heads);
             if (B.gated) {                                // gates: an off head's bits count as 0
-                w.zero.reset(m.xin(l) + m.ad);
+                w.zero.reset(m.xin(l) * (B.tshift ? 2 : 1) + m.ad);
                 for (int h = 0; h < m.nh; ++h)
                     if (!w.g[t].get(h)) for (int b = 0; b < dh; ++b) w.zero.set(m.xin(l) + h * dh + b, true);
                 B.H.forward_masked_into(w.cat, w.zero, B.sH ? &w.x[t] : nullptr, B.sH, w.hb);

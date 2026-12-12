@@ -11,7 +11,8 @@
 //   token embeddings (input), token output codes (scoring), token biases,
 //   learned distance scores, per block the two shortcut weights (version 3;
 //   version 2 files have none and load with no shortcuts), per block whether its
-//   heads are gated (version 4; older files have no gates),
+//   heads are gated (version 4; older files have no gates), per block whether
+//   its mixing layer also reads the previous position's input (version 5: token shift),
 //   layers: per block q/k/v per head, the mixing layer, the gate layer (gated
 //   blocks only), the block MLP pair
 //   (every block but the last), then the last MLP layer and the output layer.
@@ -151,7 +152,8 @@ struct Model {
     std::vector<std::vector<std::vector<int>>> rel;          // [block][head][distance], 1/8 units
     struct Block { std::vector<BinaryLinear> Wq, Wk, Wv; BinaryLinear H, F1, F2; bool mlp = false;
                    int sH = 0, sF = 0;                       // shortcut weights (0 = none): H keeps the block's input stream, F2 keeps H's output
-                   bool gated = false; BinaryLinear G{1, 1}; };  // gates: bit h of G(x_t) on = head h's output is used at t; off = its bits count as 0 in H
+                   bool gated = false; BinaryLinear G{1, 1};  // gates: bit h of G(x_t) on = head h's output is used at t; off = its bits count as 0 in H
+                   bool tshift = false; };                   // token shift: H reads [x_t ; heads ; x_{t-1}]
     std::vector<Block> b;
     BinaryLinear mlp{1, 1}, out{1, 1};
     std::vector<int16_t> code16;                             // prepare(): the output codes as +-1, D per token
@@ -199,7 +201,7 @@ inline bool save_model(const std::string& path, const Model& m) {
     std::ofstream f(path, std::ios::binary);
     if (!f) return false;
     f.write("BTF1", 4);
-    io::w32(f, 4);                                       // version (2: separate output codes; 3: shortcuts; 4: gates)
+    io::w32(f, 5);                                       // version (2: separate output codes; 3: shortcuts; 4: gates; 5: token shift)
     for (int v : {m.classes, m.D, m.dm, m.ad, m.nh, m.nblk, m.omlp, m.S, m.warm, m.atau, m.wlev}) io::w32(f, v);
     io::wf64(f, m.read_temp); io::wf64(f, m.train_temp);
     // tokenizer: base characters (as bytes), then the merges
@@ -215,6 +217,7 @@ inline bool save_model(const std::string& path, const Model& m) {
     for (int l = 0; l < m.nblk; ++l) for (int h = 0; h < m.nh; ++h) for (int d = 0; d < m.S; ++d) io::w32(f, m.rel[l][h][d]);
     for (int l = 0; l < m.nblk; ++l) { io::w32(f, m.b[l].sH); io::w32(f, m.b[l].sF); }
     for (int l = 0; l < m.nblk; ++l) io::w32(f, m.b[l].gated ? 1 : 0);
+    for (int l = 0; l < m.nblk; ++l) io::w32(f, m.b[l].tshift ? 1 : 0);
     for (int l = 0; l < m.nblk; ++l) {
         const Model::Block& B = m.b[l];
         for (int h = 0; h < m.nh; ++h) { io::wlayer(f, B.Wq[h]); io::wlayer(f, B.Wk[h]); io::wlayer(f, B.Wv[h]); }
@@ -233,7 +236,7 @@ inline bool load_model(const std::string& path, Model& m, std::string& err) {
     char magic[4];
     int32_t ver = 0;
     if (!f.read(magic, 4) || std::string(magic, 4) != "BTF1" || !io::r32(f, ver)) { err = "not a binary transformer model file (BTF1)"; return false; }
-    if (ver < 2 || ver > 4) { err = "model file from an older train_transformer (version " + std::to_string(ver) + "); retrain it"; return false; }
+    if (ver < 2 || ver > 5) { err = "model file from an older train_transformer (version " + std::to_string(ver) + "); retrain it"; return false; }
     int32_t v[11];
     for (int i = 0; i < 11; ++i) if (!io::r32(f, v[i])) { err = "truncated header"; return false; }
     m.classes = v[0]; m.D = v[1]; m.dm = v[2]; m.ad = v[3]; m.nh = v[4]; m.nblk = v[5]; m.omlp = v[6];
@@ -277,6 +280,12 @@ inline bool load_model(const std::string& path, Model& m, std::string& err) {
             if (!io::r32(f, g)) { err = "truncated gate flags"; return false; }
             m.b[l].gated = g != 0;
         }
+    if (ver >= 5)
+        for (int l = 0; l < m.nblk; ++l) {
+            int32_t ts = 0;
+            if (!io::r32(f, ts)) { err = "truncated token-shift flags"; return false; }
+            m.b[l].tshift = ts != 0;
+        }
     for (int l = 0; l < m.nblk; ++l) {
         Model::Block& B = m.b[l];
         B.Wq.assign(m.nh, BinaryLinear(1, 1)); B.Wk = B.Wq; B.Wv = B.Wq;
@@ -299,7 +308,7 @@ inline bool load_model(const std::string& path, Model& m, std::string& err) {
 struct Scratch {
     std::vector<BitVec> x, q, k, v, g;                       // g: the block's gate bits per position
     std::vector<std::vector<BitVec>> ah;
-    BitVec heads, cat, hb, mm, u, cat2, f2, zero;          // zero: gated inputs that count as 0
+    BitVec heads, cat, cat1, xprev, xcur, hb, mm, u, cat2, f2, zero;   // zero: gated inputs that count as 0; xprev: block input at t-1
     std::vector<int> s, acc;
 };
 
@@ -350,15 +359,20 @@ inline void forward(const Model& m, const std::vector<int>& cs, std::vector<std:
             attend(m, l, h, n, w, w.ah[h]);
         }
         for (int t = 0; t < n; ++t) {
+            if (t > 0) std::swap(w.xprev, w.xcur);           // w.x[t] is overwritten below: keep x_{t-1}
+            w.xcur = w.x[t];
             if (m.nh == 1) w.heads = w.ah[0][t];
             else {
                 w.heads.reset(m.ad);
                 for (int h = 0; h < m.nh; ++h)
                     for (int b = 0; b < dh; ++b) if (w.ah[h][t].get(b)) w.heads.set(h * dh + b, true);
             }
-            binnet::concat_into(w.cat, w.x[t], w.heads);
+            if (B.tshift) {                                   // [x_t ; heads ; x_{t-1}] (x_0 itself at t = 0)
+                binnet::concat_into(w.cat1, w.x[t], w.heads);
+                binnet::concat_into(w.cat, w.cat1, t > 0 ? w.xprev : w.xcur);
+            } else binnet::concat_into(w.cat, w.x[t], w.heads);
             if (B.gated) {                                    // an off head's bits count as 0 (add nothing)
-                w.zero.reset(m.xin(l) + m.ad);
+                w.zero.reset(m.xin(l) * (B.tshift ? 2 : 1) + m.ad);
                 for (int h = 0; h < m.nh; ++h)
                     if (!w.g[t].get(h)) for (int b = 0; b < dh; ++b) w.zero.set(m.xin(l) + h * dh + b, true);
                 B.H.forward_masked_into(w.cat, w.zero, B.sH ? &w.x[t] : nullptr, B.sH, w.hb);

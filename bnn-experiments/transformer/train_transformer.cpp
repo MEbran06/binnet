@@ -334,6 +334,10 @@ int main(int argc, char** argv) {
     std::vector<double> temps;                                 // read-out temperatures tried; [6] = training
     for (double f : {0.125, 0.177, 0.25, 0.354, 0.5, 0.707, 1.0, 1.414, 2.0}) temps.push_back(f * otemp);
     auto xin = [&](int l) { return l == 0 ? input_bits : dm + input_bits; };
+    // Token shift: the mixing layer H of block l reads [x_t ; heads ; x_{t-1}], the block's
+    // input at this position and at the one before (RWKV's token shift). Attention then need
+    // not spend a head on the previous position, and that position arrives whole.
+    auto hin = [&](int l) { return 2 * xin(l) + ad; };
     const double resid = std::max(0.0, std::stod(get("resid", "0")));
     const bool gate = geti("gate", 0) != 0;
     g_bits.build(ofan, mtrain);
@@ -352,7 +356,7 @@ int main(int argc, char** argv) {
     ANet model{{}, codes_out ? BinaryLinear(pin, D) : BinaryLinear(ofan, classes - 1), {}, {},
                omlp ? BinaryLinear(dm + input_bits, omlp) : BinaryLinear(1, 1), {}, {}, {}};
     for (int l = 0; l < nblk; ++l) {
-        ABlock blk{{}, {}, {}, BinaryLinear(xin(l) + ad, dm),
+        ABlock blk{{}, {}, {}, BinaryLinear(hin(l), dm),
                    bmlp(l) ? BinaryLinear(dm + input_bits, omlp) : BinaryLinear(1, 1),
                    bmlp(l) ? BinaryLinear(omlp + dm + input_bits, dm) : BinaryLinear(1, 1)};
         for (int h = 0; h < nh; ++h) {
@@ -366,7 +370,7 @@ int main(int argc, char** argv) {
         // previous block's output, or for the first block the token code, which needs
         // input_bits == dm); the MLP's shortcut is H's output.
         if (resid > 0) {
-            if (l > 0 || input_bits == dm) blk.sH = (int)std::lround(resid * std::sqrt((double)(xin(l) + ad)));
+            if (l > 0 || input_bits == dm) blk.sH = (int)std::lround(resid * std::sqrt((double)hin(l)));
             if (bmlp(l)) blk.sF = (int)std::lround(resid * std::sqrt((double)(omlp + dm + input_bits)));
         }
         if (bmlp(l)) { blk.F1.randomize(seed * 13 + l * 8 + 1); blk.F2.randomize(seed * 13 + l * 8 + 2); }
@@ -408,7 +412,7 @@ int main(int argc, char** argv) {
     auto tokc = [&](const ANet& N, int c) -> const BitVec& { return N.emb[c]; };
     long params = 0;
     for (int l = 0; l < nblk; ++l) {
-        params += 3L * xin(l) * ad + (long)(xin(l) + ad) * dm;
+        params += 3L * xin(l) * ad + (long)hin(l) * dm;
         if (bmlp(l)) params += (long)(dm + input_bits) * omlp + (long)(omlp + dm + input_bits) * dm;
         if (gate) params += (long)xin(l) * nh;
     }
@@ -454,7 +458,7 @@ int main(int argc, char** argv) {
         std::vector<int64_t> alw, gd, qtmp, kneg;                   // attention routing (see train_seq)
         std::vector<uint32_t> nzw;
         std::vector<Rng> hrs;
-        BitVec heads, cat, m, cat2, zm;
+        BitVec heads, cat, cat1, m, cat2, zm;
         Votes vy, rest, vu, vm, vg;
         std::vector<double> sb, pb;
         std::vector<uint16_t> qv, s1;
@@ -576,7 +580,7 @@ int main(int argc, char** argv) {
     // Gates: the heads whose gate bit is off output all zeros (a), and the mixing
     // layer's inputs from them count as 0 (z, over [block input ; heads], xin bits first).
     auto gate_heads = [&](BitVec& a, BitVec& z, int xinl, const BitVec& g) {
-        z.reset(xinl + ad);
+        z.reset(2 * xinl + ad);                                  // [x_t ; heads ; x_{t-1}]: only heads are masked
         for (int h = 0; h < nh; ++h)
             if (!g.get(h)) for (int b = h * dh; b < (h + 1) * dh; ++b) { a.set(b, false); z.set(xinl + b, true); }
     };
@@ -585,7 +589,7 @@ int main(int argc, char** argv) {
     // Plain forward (for evaluation and sampling): out preacts per position.
     auto relp = [](const ANet& N, int l, int h) -> const int* { return N.rel[l][h].data(); };
     // Buffers for fwd, kept by each caller from window to window.
-    struct FwdScratch { Seq x, q, k, v, g; std::vector<Seq> ah; BitVec heads, cat, hb, m, u, cat2, f2, zm; std::vector<int> as, aacc;
+    struct FwdScratch { Seq x, q, k, v, g; std::vector<Seq> ah; BitVec heads, cat, cat1, xprev, xcur, hb, m, u, cat2, f2, zm; std::vector<int> as, aacc;
                         std::vector<long> gon; long gn = 0; };   // gates: positions on, per block and head; positions seen
     auto fwd = [&](const ANet& N, const std::vector<int>& cs, std::vector<std::vector<int>>& opre, FwdScratch& f) {
         const int n = (int)cs.size();
@@ -605,9 +609,12 @@ int main(int argc, char** argv) {
                 attn_mix(f.q, f.k, f.v, n, dh, relp(N, l, h), f.ah[h], nullptr, nullptr, f.as, f.aacc);
             }
             for (int t = 0; t < n; ++t) {
+                if (t > 0) std::swap(f.xprev, f.xcur);             // f.xprev: block input at t-1 (at t = 0, x_0 itself)
+                f.xcur = f.x[t];
                 join_heads(f.heads, f.ah, t);
                 if (gate) gate_heads(f.heads, f.zm, xin(l), f.g[t]);
-                concat_into(f.cat, f.x[t], f.heads);
+                concat_into(f.cat1, f.x[t], f.heads);
+                concat_into(f.cat, f.cat1, t > 0 ? f.xprev : f.xcur);
                 if (gate) N.b[l].H.forward_masked_into(f.cat, f.zm, N.b[l].sH ? &f.x[t] : nullptr, N.b[l].sH, f.hb);
                 else if (N.b[l].sH) N.b[l].H.forward_skip_into(f.cat, f.x[t], N.b[l].sH, f.hb);
                 else N.b[l].H.forward_into(f.cat, f.hb);
@@ -902,7 +909,8 @@ int main(int argc, char** argv) {
             for (int t = 0; t < S; ++t) {
                 join_heads(w.heads, AH[l], t);
                 if (gate) { w.GB[l][t] = ts.tg[l]->forward_step(X[l][t]); gate_heads(w.heads, w.zm, xin(l), w.GB[l][t]); }
-                concat_into(w.cat, X[l][t], w.heads);
+                concat_into(w.cat1, X[l][t], w.heads);
+                concat_into(w.cat, w.cat1, X[l][t > 0 ? t - 1 : 0]);   // token shift
                 const int sH = model.b[l].sH, sF = model.b[l].sF;
                 const BitVec& hb = ts.th[l]->forward_step(w.cat, sH ? &X[l][t] : nullptr, sH, gate ? &w.zm : nullptr, &trng);
                 if (!bmlp(l)) { concat_into(X[l + 1][t], hb, tokc(model, cs[t])); continue; }
@@ -985,8 +993,14 @@ int main(int argc, char** argv) {
             for (int t = 0; t < S; ++t) {
                 if (vh[t].empty() || !any(vh[t])) continue;
                 const Votes& vin = ts.th[l]->backward_step(t, vh[t], trng);
-                vx[t].assign(vin.begin(), vin.begin() + xin(l));
-                va[t].assign(vin.begin() + xin(l), vin.end());
+                if (vx[t].empty()) vx[t].assign(vin.begin(), vin.begin() + xin(l));
+                else for (int i = 0; i < xin(l); ++i) vx[t][i] += vin[i];
+                va[t].assign(vin.begin() + xin(l), vin.begin() + xin(l) + ad);
+                {                                                  // token shift: votes on x_{t-1}
+                    const int tp = t > 0 ? t - 1 : 0;
+                    if (vx[tp].empty()) vx[tp].assign(xin(l), 0);
+                    for (int i = 0; i < xin(l); ++i) vx[tp][i] += vin[xin(l) + ad + i];
+                }
                 if (model.b[l].sH) add_shortcut_votes(vx[t], vh[t]);   // the shortcut: straight to the input stream
                 if (gate) {
                     // Gate h's vote: on, the head's bits add +-1 each to the mixing layer
@@ -1354,7 +1368,7 @@ int main(int argc, char** argv) {
             sm.emb = best.emb; sm.ocode = untie ? best.ocode : best.emb; sm.obias = best.obias; sm.rel = best.rel;
             for (int l = 0; l < nblk; ++l)
                 sm.b.push_back({best.b[l].Wq, best.b[l].Wk, best.b[l].Wv, best.b[l].H, best.b[l].F1, best.b[l].F2, bmlp(l),
-                                best.b[l].sH, best.b[l].sF, gate, best.b[l].G});
+                                best.b[l].sH, best.b[l].sF, gate, best.b[l].G, true});
             sm.mlp = best.mlp; sm.out = best.out;
             const std::string path = get("save", "");
             if (tfm::save_model(path, sm)) printf("model saved to %s\n", path.c_str());
