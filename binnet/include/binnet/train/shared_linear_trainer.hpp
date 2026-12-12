@@ -253,6 +253,8 @@ public:
                         err.active.words[w] &= ~(1u << (i & 31));
                 }
             }
+        } else if (cfg_.surrogate && !cfg_.train_wrong && cfg_.ternary == 0) {
+            expected_input_votes(votes_on_output, pres_[t], rng, votes_on_input);
         } else input_votes(err, votes_on_input);
 
         const BitVec& x = xs_[t];
@@ -781,6 +783,49 @@ public:
 
 private:
     // vote_j = sum over active outputs i of (+1 if w_ij == target_i, else -1).
+    // Votes back to the inputs of a surrogate-selected layer: every voted output i passes
+    // q_i (+1 if w_ij agrees with the sign of its vote, else -1), with q_i = 16 * (the
+    // probability that select_active_surrogate_into trains output i), rounded at random so
+    // E[q_i] is exact. This is the expected value of passing back +-1 from each sampled
+    // output, without the sampling noise: the noise was redrawn at every layer, and in a
+    // depth test (random patterns, 1-4 hidden layers) it cost half the storage at depth 4.
+    // Returned at the scale of the sampled votes (sum / 16, rounded to nearest).
+    void expected_input_votes(const Votes& v, const std::vector<int>& pre, Rng& rng, Votes& votes) {
+        votes.assign(in_, 0);
+        const int n = (int)v.size();
+        uint64_t sum_sq = 0;
+        for (int a : v) sum_sq += (uint64_t)((int64_t)a * a);
+        if (!sum_sq) return;
+        const uint64_t r = isqrt(sum_sq / (uint64_t)n), rms2 = 2ull * (r > 0 ? r : 1);
+        constexpr int K = 5;                              // q in 0 .. 16
+        qplanes_.assign((size_t)K * wpo_, 0u);
+        qsign_.assign(wpo_, 0u);
+        int in_plane[K] = {0, 0, 0, 0, 0};
+        for (int i = 0; i < n; ++i) {
+            if (!v[i]) continue;
+            const uint64_t mag = (uint64_t)(v[i] < 0 ? -v[i] : v[i]);
+            const uint32_t f = mag >= rms2 ? 65535u : (uint32_t)(mag * 65535u / rms2);
+            const uint32_t p = (f * surrogate_g(pre[i], surrogate_scale_)) >> 16;   // 0 .. 65535
+            const uint32_t q16 = p * 16;                                            // 16 * p, in 1/65536
+            int q = (int)(q16 >> 16);
+            if ((rng.next() & 0xFFFFu) < (q16 & 0xFFFFu)) ++q;
+            if (!q) continue;
+            const int w = i >> 5; const uint32_t b = 1u << (i & 31);
+            if (v[i] > 0) qsign_[w] |= b;
+            for (int k = 0; k < K; ++k) if ((q >> k) & 1) { qplanes_[(size_t)k * wpo_ + w] |= b; ++in_plane[k]; }
+        }
+        for (int j = 0; j < in_; ++j) {
+            const uint32_t* col = tcol(j);
+            long acc = 0;
+            for (int k = 0; k < K; ++k) {
+                if (!in_plane[k]) continue;
+                const int agree = xnor_and_popcount(col, qsign_.data(), &qplanes_[(size_t)k * wpo_], wpo_);
+                acc += (long)(2 * agree - in_plane[k]) << k;
+            }
+            votes[j] = (int)(acc >= 0 ? (acc + 8) >> 4 : -((-acc + 8) >> 4));   // / 16: the scale of the sampled votes
+        }
+    }
+
     void input_votes(const ErrorSignal& err, Votes& votes) const {
         votes.assign(in_, 0);
         int num_active = 0;
@@ -806,6 +851,7 @@ private:
     }
 
     void flip_transposed(int i, int j) { transposed_[(size_t)j * wpo_ + (i >> 5)] ^= 1u << (i & 31); }
+    std::vector<uint32_t> qplanes_, qsign_;               // expected_input_votes scratch
 
     void end_batch_sparse(Rng& rng) {
         const double lam = cfg_.sparse;
