@@ -16,7 +16,7 @@ graph TD
     T[token at position t] --> E[embedding: 512 bits]
     E --> X1[block 1 input x_t]
     X1 --> A1[attention: 4 heads x 64 bits]
-    X1 --> H1[mixing layer H: reads x_t and the heads → 512 bits]
+    X1 --> H1[mixing layer H: reads x_t, the heads and x_t-1 → 512 bits]
     A1 --> H1
     H1 --> M1[block MLP: 1024 hidden → 512 bits]
     M1 --> X2["block 2 input: block 1 output + token code (1024 bits)"]
@@ -34,7 +34,10 @@ graph TD
 
 1. **Input** $x_t$: block 1 reads the token's embedding (512 bits). Every later block reads the previous block's 512 output bits **together with the token's code again** (1024 bits). Re-feeding the token code gives every block direct access to *which token this is*, next to what earlier blocks made of the context.
 2. **Attention**: 4 heads of 64-bit q/k/v ([[Binary attention]]) → 256 bits.
-3. **Mixing layer** $H$: a binary layer reading $[x_t;\, a_t]$ → 512 bits. It combines the current position with what the heads brought in; it plays the role of a float transformer's output projection *and* the residual addition.
+3. **Mixing layer** $H$: a binary layer reading $[x_t;\, a_t;\, x_{t-1}]$ → 512 bits. It combines the current position with what the heads brought in and with the previous position's block input (a *token shift*, as in the RWKV models); it plays the role of a float transformer's output projection *and* the residual addition.
+
+> [!success] Token shift: the previous position, delivered whole
+> A float readout on a frozen model showed that the attention heads deliver the previous token poorly: given the true previous token, the readout predicted inside words at 2.09 bits/char; given what the heads delivered, at 2.37. Feeding $x_{t-1}$ straight into $H$ costs 15% more weights and improved validation from 2.342 / 2.346 to 2.302 / 2.303 (two seeds each, 3 blocks, 20 epochs; seed noise about 0.004). The gain is mostly inside words (2.69 → 2.59) and on punctuation (2.82 → 2.72); word starts move little (2.08 → 2.07). The votes on the shifted part go back to position $t-1$.
 4. **Block MLP**: a hidden layer of 1024 binary neurons reading $[H \text{ output};\,\text{token code}]$, then a layer back to 512 bits that also reads the MLP's own input (a skip connection, so the MLP can pass its input through).
 
 ### Output

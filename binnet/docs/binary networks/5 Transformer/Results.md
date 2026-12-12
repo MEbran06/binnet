@@ -22,9 +22,11 @@ All transformer results are on Tiny Shakespeare in **bits per character** (lower
 | 3 blocks (early code) | 40 | 2.294 | 2.523 |
 | 3 blocks (early code) | 80 | 2.287 | 2.508 |
 | 3 blocks, agreement-share distance steps | 40 | 2.341 | 2.550 |
-| **3 blocks, current code** (sign-step distance scores) | 40 | **2.322** | **2.538** |
+| 3 blocks, sign-step distance scores | 40 | 2.322 | 2.538 |
+| 3 blocks, sign-step distance scores, seeds 1 / 2 | 20 | 2.342 / 2.346 | 2.554 / 2.571 |
+| **3 blocks, current code** (+ token shift), seeds 1 / 2 | 20 | **2.302 / 2.303** | **2.511 / 2.515** |
 
-The early runs predate the symmetric rounding of scaled votes ([[Binary attention]]). **Seed variation** has been measured since: two 2-block, 15-epoch runs differing only in the seed score 2.435 / 2.407 on validation and 2.662 / 2.645 on test. So single-run differences under about 0.03 are noise; the current code's gain over the agreement-share version (0.012 on test) is within it, although its context use is clearly higher (see below).
+The early runs predate the symmetric rounding of scaled votes ([[Binary attention]]). **Seed variation:** two 3-block, 20-epoch runs differing only in the seed score 2.342 / 2.346 on validation and 2.554 / 2.571 on test, so validation differences under about 0.01 and test differences under about 0.035 are noise. Validation is the steadier measure. Twenty epochs reach within about 0.02 of forty, so 20-epoch pairs are the standard comparison. The token shift ([[Transformer architecture]]) is the first change since the early runs that beats the seed noise by a wide margin (about 0.04 on validation, 0.05 on test).
 
 What the comparisons show:
 

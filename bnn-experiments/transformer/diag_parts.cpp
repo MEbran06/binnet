@@ -184,7 +184,9 @@ int main(int argc, char** argv) {
     printf("model: %d block(s), %d-bit codes, last MLP of %d; shortcuts:", m.nblk, D, OM);
     bool anys = false;
     for (int l = 0; l < m.nblk; ++l) { if (m.b[l].sH || m.b[l].sF) anys = true; printf(" %d/%d", m.b[l].sH, m.b[l].sF); }
-    printf("%s; validation %.3f bits/char\n\n", anys ? " (mixing/MLP per block)" : " none", tb0 / tch);
+    printf("%s; validation %.3f bits/char\n", anys ? " (mixing/MLP per block)" : " none", tb0 / tch);
+    printf("   by kind of next token: in-word %.3f, word start %.3f, after a line break %.3f, other %.3f\n\n",
+           b0[0] / n0[0], b0[1] / n0[1], b0[2] / n0[2], b0[3] / n0[3]);
     const bool all = opt.count("all") && opt["all"] == "1";
 
     // ---- 1. ablations
