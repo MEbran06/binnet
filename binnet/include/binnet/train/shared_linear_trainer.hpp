@@ -786,6 +786,33 @@ private:
         int num_active = 0;
         for (uint32_t w : err.active.words) num_active += popcount32(w);
         if (num_active == 0) return;
+#if defined(__AVX2__)
+        // Few active outputs (the usual case: most positions train 4-32 of them): add
+        // each active row's +-1 per input, 16 inputs per instruction, instead of a
+        // popcount over all outputs for every input. The same integers.
+        if (tmask_.empty() && num_active * 10 < out_ * 3) {
+            std::vector<int16_t>& acc = acc16b_;
+            acc.assign((size_t)wpr_ * 32, 0);
+            const __m256i lanes = _mm256_setr_epi16(1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, (short)0x8000);
+            const __m256i one = _mm256_set1_epi16(1);
+            for (int w = 0; w < wpo_; ++w)
+                for (uint32_t act = err.active.words[w]; act; act &= act - 1) {
+                    const int i = w * 32 + ctz32(act);
+                    const __m256i sv = _mm256_set1_epi16(err.target.get(i) ? 1 : -1);
+                    const uint32_t* r = L_.row(i);
+                    for (int k = 0; k < wpr_; ++k)
+                        for (int hlf = 0; hlf < 2; ++hlf) {
+                            const __m256i bits = _mm256_cmpeq_epi16(_mm256_and_si256(_mm256_set1_epi16((short)(r[k] >> (16 * hlf))), lanes), lanes);
+                            // weight 1: +sv (agrees with target 1), weight 0: -sv
+                            const __m256i sg = _mm256_or_si256(_mm256_andnot_si256(bits, _mm256_set1_epi16(-1)), one);
+                            int16_t* a16 = &acc[(size_t)k * 32 + 16 * hlf];
+                            _mm256_storeu_si256((__m256i*)a16, _mm256_add_epi16(_mm256_loadu_si256((const __m256i*)a16), _mm256_sign_epi16(sv, sg)));
+                        }
+                }
+            for (int j = 0; j < in_; ++j) votes[j] = acc[j];
+            return;
+        }
+#endif
         for (int j = 0; j < in_; ++j) {
             const uint32_t* col = tcol(j);
             int agree = 0;
@@ -908,6 +935,7 @@ private:
     ErrorSignal err_;                       // reused by backward_step
     Votes vin_;                             // backward_step's result
     std::vector<int16_t> acc16_;            // dense_input_votes' accumulators
+    mutable std::vector<int16_t> acc16b_;   // input_votes' accumulators (few active outputs)
     long sequences_ = 0, trained_ = 0;
     bool deferred_ = false;
     std::vector<int16_t> dense_;            // deferred + weight_max: the weights as +-1 (see build_dense)

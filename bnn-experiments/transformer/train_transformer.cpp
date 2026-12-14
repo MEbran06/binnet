@@ -198,6 +198,23 @@ static void add_rounded(int64_t* ea, double d, const int* y, int n) {
 #endif
     for (; b < n; ++b) ea[b] += iround(d * y[b]);
 }
+// The same into 32-bit accumulators (a set's votes of one batch; half the memory traffic).
+static void add_rounded32(int32_t* ea, double d, const int* y, int n) {
+    int b = 0;
+#if defined(__AVX2__)
+    const __m256d dd = _mm256_set1_pd(d), half = _mm256_set1_pd(0.5), zero = _mm256_setzero_pd();
+    const __m256d one = _mm256_set1_pd(1.0), mone = _mm256_set1_pd(-1.0), sign = _mm256_set1_pd(-0.0);
+    for (; b + 4 <= n; b += 4) {
+        const __m256d x = _mm256_mul_pd(dd, _mm256_cvtepi32_pd(_mm_loadu_si128((const __m128i*)(y + b))));
+        const __m256d r = _mm256_round_pd(x, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC);
+        const __m256d far = _mm256_cmp_pd(_mm256_andnot_pd(sign, _mm256_sub_pd(x, r)), half, _CMP_GE_OQ);
+        const __m256d step = _mm256_blendv_pd(one, mone, _mm256_cmp_pd(x, zero, _CMP_LT_OQ));
+        const __m128i v = _mm256_cvttpd_epi32(_mm256_add_pd(r, _mm256_and_pd(far, step)));
+        _mm_storeu_si128((__m128i*)(ea + b), _mm_add_epi32(_mm_loadu_si128((const __m128i*)(ea + b)), v));
+    }
+#endif
+    for (; b < n; ++b) ea[b] += (int32_t)iround(d * y[b]);
+}
 
 // Dot product of n int16 values (n a multiple of 16).
 static int32_t dot16(const int16_t* a, const int16_t* b, int n) {
@@ -512,7 +529,8 @@ int main(int argc, char** argv) {
     };
     struct TrainSet { std::vector<std::vector<TrainerPtr>> tq, tk, tv; std::vector<TrainerPtr> th, tf1, tf2, tg; TrainerPtr tout, tmlp;
                       std::vector<std::vector<std::vector<int64_t>>> racc; std::vector<int64_t> eacc, obacc, oacc;   // oacc: the output codes' votes
-                      std::vector<uint8_t> edirty, odirty;     // tokens whose eacc / oacc rows may be nonzero
+                      std::vector<int32_t> oacc32;             // this set's output-code votes of the batch (sequence phase)
+                      std::vector<uint8_t> edirty, odirty, onz;  // rows that may be nonzero: eacc, oacc32, oacc
                       Scratch sc;
                       double pt[8] = {0, 0, 0, 0, 0, 0, 0, 0}; long pn = 0; };   // diag_time timers
     std::vector<TrainSet> sets(nthreads);
@@ -535,8 +553,9 @@ int main(int argc, char** argv) {
         if (omlp) ts.tmlp.reset(new SharedLinearTrainer(model.mlp, sc));
         ts.racc.assign(nblk, std::vector<std::vector<int64_t>>(nh, std::vector<int64_t>(S, 0)));
         ts.eacc.assign((size_t)classes * input_bits, 0);
-        if (untie) ts.oacc.assign((size_t)classes * input_bits, 0);
-        ts.edirty.assign(classes, 0); ts.odirty.assign(classes, 0);
+        if (untie && &ts == &sets[0]) ts.oacc.assign((size_t)classes * input_bits, 0);   // only set 0 keeps the int64 totals
+        ts.edirty.assign(classes, 0); ts.odirty.assign(classes, 0); ts.onz.assign(classes, 0);
+        if (untie) ts.oacc32.assign((size_t)classes * input_bits, 0);
         if (codes_out) ts.obacc.assign(classes, 0);
         Scratch& w = ts.sc;
         w.X.assign(nblk + 1, Seq(S)); w.GB.assign(nblk, Seq(S));
@@ -882,7 +901,7 @@ int main(int argc, char** argv) {
                 if ((k >= 0) != was) __atomic_fetch_xor(&model.emb[c].words[b >> 5], 1u << (b & 31), __ATOMIC_RELAXED);
                 a = 0;
             }
-            if (untie && ts.odirty[c])                             // the output codes, by the same rule
+            if (untie && ts.onz[c])                                // the output codes, by the same rule
                 for (int b = embfix; b < input_bits; ++b) {
                     int64_t& a = ts.oacc[(size_t)c * input_bits + b];
                     if (!a) continue;
@@ -892,7 +911,7 @@ int main(int argc, char** argv) {
                     if ((k >= 0) != was) model.ocode[c].words[b >> 5] ^= 1u << (b & 31);
                     a = 0;
                 }
-            ts.edirty[c] = 0; ts.odirty[c] = 0;                    // (bits below embfix are never read)
+            ts.edirty[c] = 0; ts.onz[c] = 0;                       // (bits below embfix are never read)
         }
     };
     // A distance score moves one step (1/8 score unit) by the sign of its summed votes.
@@ -1012,9 +1031,8 @@ int main(int argc, char** argv) {
                 for (int c = 0; c < classes; ++c) {
                     const double d = (c == lab[t] ? 1.0 : 0.0) - pb[c];
                     if (std::fabs(d) >= 1e-3) {                    // the output side's votes on the codes
-                        int64_t* ea = &(untie ? ts.oacc : ts.eacc)[(size_t)c * input_bits];
-                        (untie ? ts.odirty : ts.edirty)[c] = 1;
-                        add_rounded(ea, d, y.data(), D);
+                        if (untie) { add_rounded32(&ts.oacc32[(size_t)c * input_bits], d, y.data(), D); ts.odirty[c] = 1; }
+                        else { add_rounded(&ts.eacc[(size_t)c * input_bits], d, y.data(), D); ts.edirty[c] = 1; }
                     }
                     if (std::fabs(d) >= 1e-4) ts.obacc[c] += iround(256.0 * oblr * otemp * d);
                 }
@@ -1350,13 +1368,16 @@ int main(int argc, char** argv) {
                             for (int q = 0; q < input_bits; ++q) { a0[q] += aw[q]; aw[q] = 0; }
                             sets[w].edirty[c] = 0; sets[0].edirty[c] = 1;
                         }
-                        if (untie && sets[w].odirty[c]) {
-                            int64_t* o0 = &sets[0].oacc[(size_t)c * input_bits];
-                            int64_t* ow = &sets[w].oacc[(size_t)c * input_bits];
-                            for (int q = 0; q < input_bits; ++q) { o0[q] += ow[q]; ow[q] = 0; }
-                            sets[w].odirty[c] = 0; sets[0].odirty[c] = 1;
-                        }
                     }
+                if (untie)                                         // output-code votes: every set's batch, set 0's too
+                    for (int w = 0; w < nthreads; ++w)
+                        for (int c = c0; c < c1; ++c) {
+                            if (!sets[w].odirty[c]) continue;
+                            int64_t* o0 = &sets[0].oacc[(size_t)c * input_bits];
+                            int32_t* ow = &sets[w].oacc32[(size_t)c * input_bits];
+                            for (int q = 0; q < input_bits; ++q) { o0[q] += ow[q]; ow[q] = 0; }
+                            sets[w].odirty[c] = 0; sets[0].onz[c] = 1;
+                        }
                 if (tables) { apply_emb(sets[0], c0, c1); build_codes_range(model, c0, c1); }
             });
             if (tables) apply_rel(sets[0]);
