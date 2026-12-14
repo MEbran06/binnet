@@ -153,7 +153,8 @@ struct Model {
     struct Block { std::vector<BinaryLinear> Wq, Wk, Wv; BinaryLinear H, F1, F2; bool mlp = false;
                    int sH = 0, sF = 0;                       // shortcut weights (0 = none): H keeps the block's input stream, F2 keeps H's output
                    bool gated = false; BinaryLinear G{1, 1};  // gates: bit h of G(x_t) on = head h's output is used at t; off = its bits count as 0 in H
-                   bool tshift = false; };                   // token shift: H reads [x_t ; heads ; x_{t-1}]
+                   bool tshift = false;                      // token shift: H reads [x_t ; heads ; x_{t-1}]
+                   uint32_t tied = 0, bind = 0; };           // per head (bit h): q and k from Wq (self masked); binding head (version 6)
     std::vector<Block> b;
     BinaryLinear mlp{1, 1}, out{1, 1};
     std::vector<int16_t> code16;                             // prepare(): the output codes as +-1, D per token
@@ -201,7 +202,7 @@ inline bool save_model(const std::string& path, const Model& m) {
     std::ofstream f(path, std::ios::binary);
     if (!f) return false;
     f.write("BTF1", 4);
-    io::w32(f, 5);                                       // version (2: separate output codes; 3: shortcuts; 4: gates; 5: token shift)
+    io::w32(f, 6);                                       // version (2: separate output codes; 3: shortcuts; 4: gates; 5: token shift; 6: tied / binding heads)
     for (int v : {m.classes, m.D, m.dm, m.ad, m.nh, m.nblk, m.omlp, m.S, m.warm, m.atau, m.wlev}) io::w32(f, v);
     io::wf64(f, m.read_temp); io::wf64(f, m.train_temp);
     // tokenizer: base characters (as bytes), then the merges
@@ -218,6 +219,7 @@ inline bool save_model(const std::string& path, const Model& m) {
     for (int l = 0; l < m.nblk; ++l) { io::w32(f, m.b[l].sH); io::w32(f, m.b[l].sF); }
     for (int l = 0; l < m.nblk; ++l) io::w32(f, m.b[l].gated ? 1 : 0);
     for (int l = 0; l < m.nblk; ++l) io::w32(f, m.b[l].tshift ? 1 : 0);
+    for (int l = 0; l < m.nblk; ++l) { io::w32(f, (int32_t)m.b[l].tied); io::w32(f, (int32_t)m.b[l].bind); }
     for (int l = 0; l < m.nblk; ++l) {
         const Model::Block& B = m.b[l];
         for (int h = 0; h < m.nh; ++h) { io::wlayer(f, B.Wq[h]); io::wlayer(f, B.Wk[h]); io::wlayer(f, B.Wv[h]); }
@@ -236,7 +238,7 @@ inline bool load_model(const std::string& path, Model& m, std::string& err) {
     char magic[4];
     int32_t ver = 0;
     if (!f.read(magic, 4) || std::string(magic, 4) != "BTF1" || !io::r32(f, ver)) { err = "not a binary transformer model file (BTF1)"; return false; }
-    if (ver < 2 || ver > 5) { err = "model file from an older train_transformer (version " + std::to_string(ver) + "); retrain it"; return false; }
+    if (ver < 2 || ver > 6) { err = "model file from an older train_transformer (version " + std::to_string(ver) + "); retrain it"; return false; }
     int32_t v[11];
     for (int i = 0; i < 11; ++i) if (!io::r32(f, v[i])) { err = "truncated header"; return false; }
     m.classes = v[0]; m.D = v[1]; m.dm = v[2]; m.ad = v[3]; m.nh = v[4]; m.nblk = v[5]; m.omlp = v[6];
@@ -286,6 +288,12 @@ inline bool load_model(const std::string& path, Model& m, std::string& err) {
             if (!io::r32(f, ts)) { err = "truncated token-shift flags"; return false; }
             m.b[l].tshift = ts != 0;
         }
+    if (ver >= 6)
+        for (int l = 0; l < m.nblk; ++l) {
+            int32_t a = 0, b = 0;
+            if (!io::r32(f, a) || !io::r32(f, b)) { err = "truncated head kinds"; return false; }
+            m.b[l].tied = (uint32_t)a; m.b[l].bind = (uint32_t)b;
+        }
     for (int l = 0; l < m.nblk; ++l) {
         Model::Block& B = m.b[l];
         B.Wq.assign(m.nh, BinaryLinear(1, 1)); B.Wk = B.Wq; B.Wv = B.Wq;
@@ -320,16 +328,19 @@ inline void attend(const Model& m, int l, int h, int n, Scratch& w, std::vector<
     const int d = m.dh();
     const int* rel = m.rel[l][h].data();
     const bool gated = m.b[l].gated;
+    const bool tied = (m.b[l].tied >> h) & 1;              // q and k from one layer: a position does not read itself (but at t = 0)
     w.s.resize(n); w.acc.resize(d);
     for (int t = 0; t < n; ++t) {
         if (gated && !w.g[t].get(h)) { a[t].reset(d); continue; }
         int smax = INT_MIN;
         for (int u = 0; u <= t; ++u) {
             w.s[u] = d - 2 * binnet::xor_popcount(w.q[t].words.data(), w.k[u].words.data(), (int)w.q[t].words.size()) + (rel[t - u] >> 3);
+            if (tied && u == t && t > 0) w.s[u] = INT_MIN / 2;
             smax = std::max(smax, w.s[u]);
         }
         std::fill(w.acc.begin(), w.acc.end(), 0);
         for (int u = 0; u <= t; ++u) {
+            if (tied && u == t && t > 0) continue;
             const int e = (smax - w.s[u]) / m.atau;
             if (e >= m.wlev) continue;
             const int wt = 1 << (m.wlev - 1 - e);
@@ -338,6 +349,44 @@ inline void attend(const Model& m, int l, int h, int n, Scratch& w, std::vector<
         a[t].reset(d);
         for (int b = 0; b < d; ++b) if (w.acc[b] >= 0) a[t].set(b, true);
     }
+}
+
+// A binding head (bit h of the block's bind mask): no q/k/v. Each token's code is
+// dh bits of its embedding (slice h). At position u the pair (token u-1, token u) is
+// bound by XOR; the head reads at t by XOR-ing each earlier pair with the code of
+// token t-1 and taking the weighted majority over u <= t-1, weights halving every
+// btau positions back (wlev levels). A pair whose first token equals token t-1
+// gives exactly its second token's code; the others give noise.
+constexpr int kBindTau = 8;
+inline void bind_attend(const Model& m, const std::vector<int>& cs, int h, int n, std::vector<int>& acc, std::vector<BitVec>& a) {
+    const int d = m.dh(), off = (h * d) % m.D;
+    acc.resize(d);
+    auto bit = [&](int u, int b) { return m.emb[cs[u]].get(off + b); };
+    for (int t = 0; t < n; ++t) {
+        a[t].reset(d);
+        if (t < 2) continue;
+        std::fill(acc.begin(), acc.end(), 0);
+        for (int u = t - 1; u >= 1; --u) {
+            const int e = (t - 1 - u) / kBindTau;
+            if (e >= m.wlev) break;
+            const int wt = 1 << (m.wlev - 1 - e);
+            for (int b = 0; b < d; ++b) acc[b] += (bit(u, b) ^ bit(u - 1, b) ^ bit(t - 1, b)) ? wt : -wt;
+        }
+        for (int b = 0; b < d; ++b) if (acc[b] >= 0) a[t].set(b, true);
+    }
+}
+// One head of block l at every position: q/k/v (k from Wq in a tied head) and attend,
+// or the binding head.
+inline void head_forward(const Model& m, int l, int h, const std::vector<int>& cs, int n, Scratch& w, std::vector<BitVec>& a) {
+    const Model::Block& B = m.b[l];
+    if ((B.bind >> h) & 1) { bind_attend(m, cs, h, n, w.acc, a); return; }
+    const bool tied = (B.tied >> h) & 1;
+    for (int t = 0; t < n; ++t) {                            // a gated-off position needs no query
+        if (!B.gated || w.g[t].get(h) || tied) B.Wq[h].forward_into(w.x[t], w.q[t]);
+        if (tied) w.k[t] = w.q[t]; else B.Wk[h].forward_into(w.x[t], w.k[t]);
+        B.Wv[h].forward_into(w.x[t], w.v[t]);
+    }
+    attend(m, l, h, n, w, a);
 }
 
 // The output's integers y (D of them) at every position of the window cs (any
@@ -351,13 +400,7 @@ inline void forward(const Model& m, const std::vector<int>& cs, std::vector<std:
     for (int l = 0; l < m.nblk; ++l) {
         const Model::Block& B = m.b[l];
         if (B.gated) for (int t = 0; t < n; ++t) B.G.forward_into(w.x[t], w.g[t]);
-        for (int h = 0; h < m.nh; ++h) {
-            for (int t = 0; t < n; ++t) {                    // a gated-off position needs no query
-                if (!B.gated || w.g[t].get(h)) B.Wq[h].forward_into(w.x[t], w.q[t]);
-                B.Wk[h].forward_into(w.x[t], w.k[t]); B.Wv[h].forward_into(w.x[t], w.v[t]);
-            }
-            attend(m, l, h, n, w, w.ah[h]);
-        }
+        for (int h = 0; h < m.nh; ++h) head_forward(m, l, h, cs, n, w, w.ah[h]);
         for (int t = 0; t < n; ++t) {
             if (t > 0) std::swap(w.xprev, w.xcur);           // w.x[t] is overwritten below: keep x_{t-1}
             w.xcur = w.x[t];

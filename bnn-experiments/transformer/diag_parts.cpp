@@ -60,9 +60,8 @@ static void forward(const tfm::Model& m, const std::vector<int>& cs, const Abl& 
         const tfm::Model::Block& B = m.b[l];
         if (B.gated) for (int t = 0; t < n; ++t) B.G.forward_into(w.x[t], w.g[t]);
         for (int h = 0; h < m.nh; ++h) {
-            for (int t = 0; t < n; ++t) { B.Wq[h].forward_into(w.x[t], w.q[t]); B.Wk[h].forward_into(w.x[t], w.k[t]); B.Wv[h].forward_into(w.x[t], w.v[t]); }
-            tfm::attend(m, l, h, n, w, w.ah[h]);
-            if (hook) (*hook)(l, h, w);
+            tfm::head_forward(m, l, h, cs, n, w, w.ah[h]);
+            if (hook && !((B.bind >> h) & 1)) (*hook)(l, h, w);
         }
         for (int t = 0; t < n; ++t) {
             if (t > 0) std::swap(w.xprev, w.xcur);       // w.x[t] is overwritten below: keep x_{t-1}

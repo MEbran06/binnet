@@ -249,7 +249,7 @@ int main(int argc, char** argv) {
     // ---------------------------------------------------------------- options
     static const char* const known[] = {"data", "epochs", "sched", "patience", "resid", "gate", "hidden", "heads", "adim", "blocks", "ebits", "vocab", "out", "omlp",
                                         "threads", "batch", "lr", "olr", "seed", "sample", "save",
-                                        "diag_seqs", "diag_noattn", "diag_attn", "diag_time", "diag_atau", "diag_memo"};
+                                        "diag_seqs", "diag_noattn", "diag_attn", "diag_time", "diag_atau", "diag_memo", "diag_tieqk", "diag_bind"};
     std::map<std::string, std::string> opt;
     for (int i = 1; i < argc; ++i) {
         std::string s = argv[i];
@@ -363,6 +363,18 @@ int main(int argc, char** argv) {
     // Scores of random dh-bit vectors spread like sqrt(dh), so the attention
     // temperature shrinks with the head size: 8 at 256 bits.
     // diag_atau=N: diagnostic override of the attention softmax step (weights halve every N score points)
+    // diag_tieqk=N: heads 0..N-1 of every block take q and k from one layer (Wq), and a
+    // position does not read itself. diag_bind=N: the last N heads of every block are
+    // binding heads (model.hpp, bind_attend): no q/k/v, the pair (token u-1, token u)
+    // bound by XOR of fixed token codes, read with the code of token t-1.
+    const uint32_t tiemask = (uint32_t)((1u << std::max(0, std::min(nh, geti("diag_tieqk", 0)))) - 1);
+    const int nbind = std::max(0, std::min(nh, geti("diag_bind", 0)));
+    const uint32_t bindmask = (uint32_t)(((1u << nbind) - 1) << (nh - nbind));
+    if (tiemask & bindmask) { fprintf(stderr, "diag_tieqk and diag_bind overlap: %d heads\n", nh); return 1; }
+    if (tiemask) printf("diag_tieqk: heads 1..%d of every block take q and k from one layer\n", __builtin_popcount(tiemask));
+    if (bindmask) printf("diag_bind: heads %d..%d of every block are binding heads\n", nh - nbind + 1, nh);
+    auto tied_h = [&](int h) { return (tiemask >> h) & 1; };
+    auto bind_h = [&](int h) { return (bindmask >> h) & 1; };
     const int atau = opt.count("diag_atau") ? std::max(1, geti("diag_atau", 4))
                                            : std::max(1, (int)std::lround(8.0 * std::sqrt((double)dh / 256)));
     const int wlev = 8;                                        // attention weight levels: 2^7 .. 2^0
@@ -610,7 +622,7 @@ int main(int argc, char** argv) {
     auto attn_mix = [&](const std::vector<BitVec>& q, const std::vector<BitVec>& k,
                         const std::vector<BitVec>& v, int n, int d, const int* rel, std::vector<BitVec>& a,
                         std::vector<std::vector<std::pair<int,int>>>* wrow, std::vector<std::vector<int>>* accout,
-                        std::vector<int>& s, std::vector<int>& acc) {
+                        std::vector<int>& s, std::vector<int>& acc, bool selfmask = false) {
         if (aoff) { for (int t = 0; t < n; ++t) { a[t].reset(d); if (wrow) (*wrow)[t].clear(); if (accout) (*accout)[t].assign(d, 0); } return; }
         s.resize(n);
         acc.resize(d);
@@ -620,11 +632,13 @@ int main(int argc, char** argv) {
             for (int u = 0; u <= umax; ++u) {
                 s[u] = d - 2 * hamm(q[t], k[u]);
                 if (rel) s[u] += __atomic_load_n(&rel[t - u], __ATOMIC_RELAXED) >> 3;
+                if (selfmask && u == t && t > 0) s[u] = INT32_MIN / 2;
                 smax = std::max(smax, s[u]);
             }
             std::fill(acc.begin(), acc.end(), 0);
             if (wrow) (*wrow)[t].clear();
             for (int u = 0; u <= umax; ++u) {
+                if (selfmask && u == t && t > 0) continue;
                 const int e = (smax - s[u]) / atau;
                 if (e >= wlev) continue;
                 const int w = 1 << (wlev - 1 - e);
@@ -634,6 +648,25 @@ int main(int argc, char** argv) {
             a[t].reset(d);
             for (int b = 0; b < d; ++b) if (acc[b] >= 0) a[t].set(b, true);
             if (accout) (*accout)[t] = acc;
+        }
+    };
+    // A binding head (diag_bind; the same as model.hpp's bind_attend): token codes are
+    // dh bits of the embedding, slice h.
+    auto bind_mix = [&](const ANet& N, const std::vector<int>& cs, int h, int n, std::vector<BitVec>& a, std::vector<int>& acc) {
+        const int off = (h * dh) % D;
+        acc.resize(dh);
+        auto bit = [&](int u, int b) { return N.emb[cs[u]].get(off + b); };
+        for (int t = 0; t < n; ++t) {
+            a[t].reset(dh);
+            if (t < 2) continue;
+            std::fill(acc.begin(), acc.end(), 0);
+            for (int u = t - 1; u >= 1; --u) {
+                const int e = (t - 1 - u) / tfm::kBindTau;
+                if (e >= wlev) break;
+                const int wt = 1 << (wlev - 1 - e);
+                for (int b = 0; b < dh; ++b) acc[b] += (bit(u, b) ^ bit(u - 1, b) ^ bit(t - 1, b)) ? wt : -wt;
+            }
+            for (int b = 0; b < dh; ++b) if (acc[b] >= 0) a[t].set(b, true);
         }
     };
     // The heads' outputs side by side: ad bits.
@@ -671,8 +704,13 @@ int main(int argc, char** argv) {
                     for (int h = 0; h < nh; ++h) f.gon[(size_t)l * nh + h] += f.g[t].get(h);
                 }
             for (int h = 0; h < nh; ++h) {
-                for (int t = 0; t < n; ++t) { N.b[l].Wq[h].forward_into(f.x[t], f.q[t]); N.b[l].Wk[h].forward_into(f.x[t], f.k[t]); N.b[l].Wv[h].forward_into(f.x[t], f.v[t]); }
-                attn_mix(f.q, f.k, f.v, n, dh, relp(N, l, h), f.ah[h], nullptr, nullptr, f.as, f.aacc);
+                if (bind_h(h)) { bind_mix(N, cs, h, n, f.ah[h], f.aacc); continue; }
+                for (int t = 0; t < n; ++t) {
+                    N.b[l].Wq[h].forward_into(f.x[t], f.q[t]);
+                    if (tied_h(h)) f.k[t] = f.q[t]; else N.b[l].Wk[h].forward_into(f.x[t], f.k[t]);
+                    N.b[l].Wv[h].forward_into(f.x[t], f.v[t]);
+                }
+                attn_mix(f.q, f.k, f.v, n, dh, relp(N, l, h), f.ah[h], nullptr, nullptr, f.as, f.aacc, tied_h(h));
             }
             for (int t = 0; t < n; ++t) {
                 if (t > 0) std::swap(f.xprev, f.xcur);             // f.xprev: block input at t-1 (at t = 0, x_0 itself)
@@ -969,12 +1007,17 @@ int main(int argc, char** argv) {
         for (int t = 0; t < S; ++t) X[0][t] = tokc(model, cs[t]);
         for (int l = 0; l < nblk; ++l) {
             run_heads([&](int h) {
+                if (bind_h(h)) {                                 // nothing to train: no attended positions, no votes
+                    bind_mix(model, cs, h, S, AH[l][h], w.aacc);
+                    for (int t = 0; t < S; ++t) W[l][h][t].clear();
+                    return;
+                }
                 for (int t = 0; t < S; ++t) {
                     Q[l][h][t] = ts.tq[l][h]->forward_step(X[l][t]);
-                    K[l][h][t] = ts.tk[l][h]->forward_step(X[l][t]);
+                    K[l][h][t] = tied_h(h) ? Q[l][h][t] : ts.tk[l][h]->forward_step(X[l][t]);
                     V[l][h][t] = ts.tv[l][h]->forward_step(X[l][t]);
                 }
-                attn_mix(Q[l][h], K[l][h], V[l][h], S, dh, relp(model, l, h), AH[l][h], &W[l][h], &ACC[l][h], w.as, w.aacc);
+                attn_mix(Q[l][h], K[l][h], V[l][h], S, dh, relp(model, l, h), AH[l][h], &W[l][h], &ACC[l][h], w.as, w.aacc, tied_h(h));
             });
             for (int t = 0; t < S; ++t) {
                 join_heads(w.heads, AH[l], t);
@@ -1193,6 +1236,13 @@ int main(int argc, char** argv) {
                     if (vxh[h][t].empty()) vxh[h][t].assign(xin(l), 0);
                     for (int i = 0; i < xin(l); ++i) vxh[h][t][i] += vin[i];
                 };
+                if (tied_h(h))                                  // k_t is q_t: its votes go to the one layer
+                    for (int t = 0; t < S; ++t) {
+                        if (vk[t].empty()) continue;
+                        if (vq[t].empty()) vq[t].assign(dh, 0);
+                        for (int i = 0; i < dh; ++i) vq[t][i] += vk[t][i];
+                        vk[t].clear();
+                    }
                 for (int t = 0; t < S; ++t) {
                     back_add(*ts.tq[l][h], t, vq[t]); back_add(*ts.tk[l][h], t, vk[t]);
                     back_add(*ts.tv[l][h], t, vv[t]);
@@ -1462,7 +1512,7 @@ int main(int argc, char** argv) {
             sm.emb = best.emb; sm.ocode = untie ? best.ocode : best.emb; sm.obias = best.obias; sm.rel = best.rel;
             for (int l = 0; l < nblk; ++l)
                 sm.b.push_back({best.b[l].Wq, best.b[l].Wk, best.b[l].Wv, best.b[l].H, best.b[l].F1, best.b[l].F2, bmlp(l),
-                                best.b[l].sH, best.b[l].sF, gate, best.b[l].G, true});
+                                best.b[l].sH, best.b[l].sF, gate, best.b[l].G, true, tiemask, bindmask});
             sm.mlp = best.mlp; sm.out = best.out;
             const std::string path = get("save", "");
             if (tfm::save_model(path, sm)) printf("model saved to %s\n", path.c_str());
