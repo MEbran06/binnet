@@ -249,7 +249,7 @@ int main(int argc, char** argv) {
     // ---------------------------------------------------------------- options
     static const char* const known[] = {"data", "epochs", "sched", "patience", "resid", "gate", "hidden", "heads", "adim", "blocks", "ebits", "vocab", "out", "omlp",
                                         "threads", "batch", "lr", "olr", "seed", "sample", "save",
-                                        "diag_seqs", "diag_noattn", "diag_attn", "diag_time", "diag_atau", "diag_memo", "diag_tieqk", "diag_bind"};
+                                        "diag_seqs", "diag_noattn", "diag_attn", "diag_time", "diag_atau", "diag_memo", "diag_tieqk", "diag_bind", "diag_hthr0"};
     std::map<std::string, std::string> opt;
     for (int i = 1; i < argc; ++i) {
         std::string s = argv[i];
@@ -506,6 +506,10 @@ int main(int argc, char** argv) {
     // The gates: like a hidden layer, but each threshold moves the way the gate's votes
     // push it (as the output layer's do), not toward firing half the time: a gate that
     // helps most when it is mostly off can settle there.
+    // diag_hthr0=1: the hidden layers' thresholds stay at 0 (no balancing). Balancing sets
+    // each neuron's threshold by its firing over all positions; at a rare kind of position
+    // (a query) the inputs can then push most neurons far from it, so they carry nothing there.
+    if (geti("diag_hthr0", 0)) { sc.thresholds = SharedThresholds::None; printf("diag_hthr0: hidden thresholds fixed at 0\n"); }
     SharedLinearConfig sg = sc; sg.thresholds = SharedThresholds::ErrorDriven;
     SharedLinearConfig sco = so;                               // out=codes: integer outputs; every voted output
     if (codes_out) { sco.window_scale = 1e6; sco.weight_max = 64; }   // trains, with probability |vote|/64
