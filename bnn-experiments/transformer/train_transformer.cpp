@@ -132,6 +132,46 @@ using namespace binnet;
 // pair (ties: the smaller pair) becomes a new token, until there are `vocab`.
 using tfm::Bpe;                                         // the BPE tokenizer (model.hpp)
 
+// out[c] = exp((s[c] - mx) / t) for c < n. With AVX2, 4 at a time by Cephes' method (within
+// about 2 ulp of std::exp, the inputs computed with the same division): MinGW's std::exp
+// costs ~47 ns, which made the softmax over 2048 tokens 16% of the training time.
+#if defined(__AVX2__)
+// exp(x) for 4 doubles at once with AVX2: Cephes' method (x = n ln2 + r, Pade form on r,
+// 2^n through the exponent bits). Within about 1 ulp of std::exp; x below -708 gives 0.
+static inline __m256d exp4(__m256d x) {
+    const __m256d lo = _mm256_set1_pd(-708.0);
+    const __m256d under = _mm256_cmp_pd(x, lo, _CMP_LT_OQ);
+    x = _mm256_max_pd(x, lo);
+    const __m256d n = _mm256_round_pd(_mm256_mul_pd(x, _mm256_set1_pd(1.4426950408889634073599)), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m256d r = _mm256_sub_pd(x, _mm256_mul_pd(n, _mm256_set1_pd(6.93145751953125E-1)));
+    r = _mm256_sub_pd(r, _mm256_mul_pd(n, _mm256_set1_pd(1.42860682030941723212E-6)));
+    const __m256d xx = _mm256_mul_pd(r, r);
+    __m256d p = _mm256_set1_pd(1.26177193074810590878E-4);
+    p = _mm256_add_pd(_mm256_mul_pd(p, xx), _mm256_set1_pd(3.02994407707441961300E-2));
+    p = _mm256_add_pd(_mm256_mul_pd(p, xx), _mm256_set1_pd(9.99999999999999999910E-1));
+    p = _mm256_mul_pd(p, r);
+    __m256d q = _mm256_set1_pd(3.00198505138664455042E-6);
+    q = _mm256_add_pd(_mm256_mul_pd(q, xx), _mm256_set1_pd(2.52448340349684104192E-3));
+    q = _mm256_add_pd(_mm256_mul_pd(q, xx), _mm256_set1_pd(2.27265548208155028766E-1));
+    q = _mm256_add_pd(_mm256_mul_pd(q, xx), _mm256_set1_pd(2.00000000000000000009E0));
+    __m256d e = _mm256_div_pd(p, _mm256_sub_pd(q, p));
+    e = _mm256_add_pd(_mm256_set1_pd(1.0), _mm256_add_pd(e, e));
+    const __m128i n32 = _mm256_cvtpd_epi32(n);
+    const __m256i sh = _mm256_slli_epi64(_mm256_cvtepi32_epi64(n32), 52);
+    e = _mm256_castsi256_pd(_mm256_add_epi64(_mm256_castpd_si256(e), sh));
+    return _mm256_andnot_pd(under, e);
+}
+#endif
+static void exp_shifted(const double* s, int n, double mx, double t, double* out) {
+    int c = 0;
+#if defined(__AVX2__)
+    const __m256d m = _mm256_set1_pd(mx), tt = _mm256_set1_pd(t);
+    for (; c + 4 <= n; c += 4)
+        _mm256_storeu_pd(out + c, exp4(_mm256_div_pd(_mm256_sub_pd(_mm256_loadu_pd(s + c), m), tt)));
+#endif
+    for (; c < n; ++c) out[c] = std::exp((s[c] - mx) / t);
+}
+
 // std::lround without the library call, for the hot loops: rounds half away from zero
 // exactly like lround (x - trunc(x) is exact for |x| < 2^52). MinGW's lround is a slow
 // software routine; trunc compiles to one instruction.
@@ -472,6 +512,7 @@ int main(int argc, char** argv) {
     };
     struct TrainSet { std::vector<std::vector<TrainerPtr>> tq, tk, tv; std::vector<TrainerPtr> th, tf1, tf2, tg; TrainerPtr tout, tmlp;
                       std::vector<std::vector<std::vector<int64_t>>> racc; std::vector<int64_t> eacc, obacc, oacc;   // oacc: the output codes' votes
+                      std::vector<uint8_t> edirty, odirty;     // tokens whose eacc / oacc rows may be nonzero
                       Scratch sc;
                       double pt[8] = {0, 0, 0, 0, 0, 0, 0, 0}; long pn = 0; };   // diag_time timers
     std::vector<TrainSet> sets(nthreads);
@@ -495,6 +536,7 @@ int main(int argc, char** argv) {
         ts.racc.assign(nblk, std::vector<std::vector<int64_t>>(nh, std::vector<int64_t>(S, 0)));
         ts.eacc.assign((size_t)classes * input_bits, 0);
         if (untie) ts.oacc.assign((size_t)classes * input_bits, 0);
+        ts.edirty.assign(classes, 0); ts.odirty.assign(classes, 0);
         if (codes_out) ts.obacc.assign(classes, 0);
         Scratch& w = ts.sc;
         w.X.assign(nblk + 1, Seq(S)); w.GB.assign(nblk, Seq(S));
@@ -686,7 +728,7 @@ int main(int argc, char** argv) {
         auto work = [&] {
             std::vector<int> cs2(S);
             std::vector<std::vector<int>> opre;
-            std::vector<double> sb;
+            std::vector<double> sb, ex;
             std::vector<int16_t> yv;
             FwdScratch fs;
             long myok = 0, myn = 0; double mych = 0; std::vector<double> mybits(K, 0.0);
@@ -702,7 +744,9 @@ int main(int argc, char** argv) {
                     mych += g_sym_len[lab];
                     for (int k = 0; k < K; ++k) {
                         double z = 0;
-                        for (int c = 0; c < classes; ++c) z += std::exp((sb[c] - sb[arg]) / temps[k]);
+                        ex.resize(classes);
+                        exp_shifted(sb.data(), classes, sb[arg], temps[k], ex.data());
+                        for (int c = 0; c < classes; ++c) z += ex[c];
                         mybits[k] -= ((sb[lab] - sb[arg]) / temps[k] - std::log(z)) / std::log(2.0);
                     }
                 }
@@ -828,6 +872,7 @@ int main(int argc, char** argv) {
     // (nothing else reads or writes it then).
     auto apply_emb = [&](TrainSet& ts, int c0, int c1) {
         for (int c = c0; c < c1; ++c) {
+            if (ts.edirty[c])
             for (int b = embfix; b < input_bits; ++b) {
                 int64_t& a = ts.eacc[(size_t)c * input_bits + b];
                 if (!a) continue;
@@ -837,7 +882,7 @@ int main(int argc, char** argv) {
                 if ((k >= 0) != was) __atomic_fetch_xor(&model.emb[c].words[b >> 5], 1u << (b & 31), __ATOMIC_RELAXED);
                 a = 0;
             }
-            if (untie)                                             // the output codes, by the same rule
+            if (untie && ts.odirty[c])                             // the output codes, by the same rule
                 for (int b = embfix; b < input_bits; ++b) {
                     int64_t& a = ts.oacc[(size_t)c * input_bits + b];
                     if (!a) continue;
@@ -847,6 +892,7 @@ int main(int argc, char** argv) {
                     if ((k >= 0) != was) model.ocode[c].words[b >> 5] ^= 1u << (b & 31);
                     a = 0;
                 }
+            ts.edirty[c] = 0; ts.odirty[c] = 0;                    // (bits below embfix are never read)
         }
     };
     // A distance score moves one step (1/8 score unit) by the sign of its summed votes.
@@ -945,7 +991,8 @@ int main(int argc, char** argv) {
                 double mx = sb[0];
                 for (double v : sb) mx = std::max(mx, v);
                 double z = 0;
-                for (int c = 0; c < classes; ++c) { pb[c] = std::exp((sb[c] - mx) / otemp); z += pb[c]; }
+                exp_shifted(sb.data(), classes, mx, otemp, pb.data());
+                for (int c = 0; c < classes; ++c) z += pb[c];
                 for (int c = 0; c < classes; ++c) pb[c] /= z;
                 ptick(2);
                 // The mean code under the model, in fixed point: q_c = P_c in units of 2^-15,
@@ -966,6 +1013,7 @@ int main(int argc, char** argv) {
                     const double d = (c == lab[t] ? 1.0 : 0.0) - pb[c];
                     if (std::fabs(d) >= 1e-3) {                    // the output side's votes on the codes
                         int64_t* ea = &(untie ? ts.oacc : ts.eacc)[(size_t)c * input_bits];
+                        (untie ? ts.odirty : ts.edirty)[c] = 1;
                         add_rounded(ea, d, y.data(), D);
                     }
                     if (std::fabs(d) >= 1e-4) ts.obacc[c] += iround(256.0 * oblr * otemp * d);
@@ -1207,6 +1255,7 @@ int main(int argc, char** argv) {
         for (int r0 = 0; r0 < tw[0][j]->outputs(); r0 += 64)
             mtasks.push_back({(int)j, r0, std::min(r0 + 64, tw[0][j]->outputs())});
     double longest = 0, last_end = 0;
+    double bwall[4] = {0, 0, 0, 0};                            // diag_time: wall time of the batch phases
     double rate = 1.0;                                         // step-size schedule: this batch's factor
     double credit = 0.0;                                       // the tables step whenever this reaches 1
     const long bpe = (spe + batch - 1) / batch;                // batches per epoch
@@ -1237,6 +1286,7 @@ int main(int argc, char** argv) {
             Rng srng(mix(((uint64_t)seed << 40) ^ ((uint64_t)e << 24) ^ (uint64_t)s));
             const size_t start = srng.below((uint32_t)(tr_end - S - 1));
             for (int p = 0; p < S; ++p) { cs2[p] = code(start + p); lab2[p] = code(start + p + 1); }
+            for (int p = 0; p < S; ++p) ts.edirty[cs2[p]] = 1;   // the votes on its tokens' embeddings
             train_seq(ts, cs2, lab2, srng);
         };
         std::vector<std::vector<int>> csw(nthreads, std::vector<int>(S)), labw = csw;
@@ -1251,6 +1301,7 @@ int main(int argc, char** argv) {
             sched->step();
             set_rates();
             const int nw = (int)std::min<long>(nthreads, g);
+            const auto gb0 = pnow();
             std::atomic<long> next{0};
             pool.for_each_block(nw, 1, [&](int w, int) {
                 for (long i; (i = next.fetch_add(1)) < g; ) run_one(sets[w], done + i, csw[w], labw[w]);
@@ -1262,6 +1313,7 @@ int main(int argc, char** argv) {
             // row), so the result does not depend on the threads; (2) the token tables,
             // a range of tokens per task. The other sets share set 0's updated copies.
             const auto gp0 = pnow();
+            if (prof) bwall[0] += psec(gb0, gp0);
             const uint64_t bseed = mix(((uint64_t)seed << 40) ^ ((uint64_t)e << 24) ^ (uint64_t)done ^ 0xA5A5A5ull << 48);
             pool.for_each_block((int)mtasks.size(), 1, [&](int b0, int) {
                 const MergeTask& mt = mtasks[b0];
@@ -1270,6 +1322,8 @@ int main(int argc, char** argv) {
                 m->apply_deferred_rows(true, mix(bseed + 0x632BE59BD9B4E019ull * (uint64_t)(mt.slot + 1)), mt.r0, mt.r1,
                                        tslot[mt.slot].data(), nthreads);
             });
+            const auto gp1 = pnow();
+            if (prof) bwall[1] += psec(gp0, gp1);
             for (size_t j = 0; j < tw[0].size(); ++j) {
                 for (int w = 1; w < nthreads; ++w) tw[0][j]->absorb_stats(*tw[w][j]);
                 for (int w = 0; w < nthreads; ++w) tw[w][j]->end_batch(true);
@@ -1282,24 +1336,31 @@ int main(int argc, char** argv) {
             }
             if (codes_out)                                     // the biases: the mean change per sequence
                 for (int c = 0; c < classes; ++c) { model.obias[c] += iround((double)sets[0].obacc[c] / batch * rate); sets[0].obacc[c] = 0; }
+            const auto gp2 = pnow();
+            if (prof) bwall[2] += psec(gp1, gp2);
             credit += rate;
             const bool tables = credit >= 1.0 - 1e-9;          // the tables: one step every 1/rate batches
             if (tables) credit -= 1.0;
             pool.for_each_block(classes, 64, [&](int c0, int c1) {
-                for (int w = 1; w < nthreads; ++w) {               // embedding votes, added up per token range
-                    int64_t* a0 = &sets[0].eacc[(size_t)c0 * input_bits];
-                    int64_t* aw = &sets[w].eacc[(size_t)c0 * input_bits];
-                    for (size_t q = 0; q < (size_t)(c1 - c0) * input_bits; ++q) { a0[q] += aw[q]; aw[q] = 0; }
-                    if (untie) {
-                        int64_t* o0 = &sets[0].oacc[(size_t)c0 * input_bits];
-                        int64_t* ow = &sets[w].oacc[(size_t)c0 * input_bits];
-                        for (size_t q = 0; q < (size_t)(c1 - c0) * input_bits; ++q) { o0[q] += ow[q]; ow[q] = 0; }
+                for (int w = 1; w < nthreads; ++w)                 // embedding votes, added up per token range
+                    for (int c = c0; c < c1; ++c) {                // (only the rows a set may have touched)
+                        if (sets[w].edirty[c]) {
+                            int64_t* a0 = &sets[0].eacc[(size_t)c * input_bits];
+                            int64_t* aw = &sets[w].eacc[(size_t)c * input_bits];
+                            for (int q = 0; q < input_bits; ++q) { a0[q] += aw[q]; aw[q] = 0; }
+                            sets[w].edirty[c] = 0; sets[0].edirty[c] = 1;
+                        }
+                        if (untie && sets[w].odirty[c]) {
+                            int64_t* o0 = &sets[0].oacc[(size_t)c * input_bits];
+                            int64_t* ow = &sets[w].oacc[(size_t)c * input_bits];
+                            for (int q = 0; q < input_bits; ++q) { o0[q] += ow[q]; ow[q] = 0; }
+                            sets[w].odirty[c] = 0; sets[0].odirty[c] = 1;
+                        }
                     }
-                }
                 if (tables) { apply_emb(sets[0], c0, c1); build_codes_range(model, c0, c1); }
             });
             if (tables) apply_rel(sets[0]);
-            if (prof) sets[0].pt[7] += psec(gp0, pnow());
+            if (prof) { sets[0].pt[7] += psec(gp0, pnow()); bwall[3] += psec(gp2, pnow()); }
         }
         const double tr_t1 = elapsed();
         auto prof_epoch = [&](double ev_s) {
@@ -1307,7 +1368,9 @@ int main(int argc, char** argv) {
             double pt[8] = {0, 0, 0, 0, 0, 0, 0, 0}; long n = 0;
             for (auto& ts : sets) { for (int i = 0; i < 8; ++i) { pt[i] += ts.pt[i]; ts.pt[i] = 0; } n += ts.pn; ts.pn = 0; }
             print_prof(pt, n, "this epoch (summed over threads)");
-            printf("  epoch wall time: training %.0fs, evaluation %.0fs\n", tr_t1 - tr_t0, ev_s);
+            printf("  epoch wall time: training %.0fs, evaluation %.0fs | training wall time: sequences %.1fs, batch end: layers %.1fs, other %.1fs, tables %.1fs\n",
+                   tr_t1 - tr_t0, ev_s, bwall[0], bwall[1], bwall[2], bwall[3]);
+            for (double& b : bwall) b = 0;
             fflush(stdout);
         };
         if (codes_out) {
@@ -1469,7 +1532,8 @@ int main(int argc, char** argv) {
                 double mx = sb[0];
                 for (double v : sb) mx = std::max(mx, v);
                 double z = 0;
-                for (double& v : sb) { v = std::exp((v - mx) / temps[read_k]); z += v; }
+                exp_shifted(sb.data(), classes, mx, temps[read_k], sb.data());
+                for (double v : sb) z += v;
                 double r = rng.next() / 4294967296.0 * z;
                 for (c = 0; c < classes - 1 && (r -= sb[c]) > 0; ++c) {}
             } else c = tree_sample(opre.back(), rng);      // (opre already has the table applied)
