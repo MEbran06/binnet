@@ -192,7 +192,7 @@ int main(int argc, char** argv) {
     // ---------------------------------------------------------------- options
     static const char* const known[] = {"data", "epochs", "sched", "patience", "resid", "gate", "hidden", "heads", "adim", "blocks", "ebits", "vocab", "out", "omlp",
                                         "threads", "batch", "lr", "olr", "seed", "sample", "save",
-                                        "diag_seqs", "diag_noattn", "diag_attn", "diag_time", "diag_atau", "diag_memo", "diag_othr0"};
+                                        "diag_seqs", "diag_noattn", "diag_attn", "diag_time", "diag_atau", "diag_memo"};
     std::map<std::string, std::string> opt;
     for (int i = 1; i < argc; ++i) {
         std::string s = argv[i];
@@ -440,11 +440,6 @@ int main(int argc, char** argv) {
     SharedLinearConfig sg = sc; sg.thresholds = SharedThresholds::ErrorDriven;
     SharedLinearConfig sco = so;                               // out=codes: integer outputs; every voted output
     if (codes_out) { sco.window_scale = 1e6; sco.weight_max = 64; }   // trains, with probability |vote|/64
-    // diag_othr0=1: the output layer's thresholds stay at 0. With error-driven thresholds they
-    // random-walk (no consistent push on an output bit), and since its integer outputs feed the
-    // scores, each threshold becomes a drifting per-token score offset; the per-token biases
-    // still learn the token priors.
-    if (codes_out && geti("diag_othr0", 0)) { sco.thresholds = SharedThresholds::None; printf("diag_othr0: output-layer thresholds fixed at 0\n"); }
     if (codes_out)
         printf("output: every token scored against its learned %s %d-bit code%s, per-token biases, training temperature %.0f\n",
                "(separate from the embeddings)", D, omlp ? (", MLP of " + std::to_string(omlp) + " hidden neurons in every block").c_str() : "", otemp);
