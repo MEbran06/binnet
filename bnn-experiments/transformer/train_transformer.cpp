@@ -249,7 +249,7 @@ int main(int argc, char** argv) {
     // ---------------------------------------------------------------- options
     static const char* const known[] = {"data", "epochs", "sched", "patience", "resid", "gate", "hidden", "heads", "adim", "blocks", "ebits", "vocab", "out", "omlp",
                                         "threads", "batch", "lr", "olr", "seed", "sample", "save",
-                                        "diag_seqs", "diag_noattn", "diag_attn", "diag_time", "diag_atau", "diag_memo", "diag_tieqk", "diag_bind", "diag_hthr0"};
+                                        "diag_seqs", "diag_noattn", "diag_attn", "diag_time", "diag_atau", "diag_memo", "diag_tieqk", "diag_bind", "diag_hthr0", "diag_headout"};
     std::map<std::string, std::string> opt;
     for (int i = 1; i < argc; ++i) {
         std::string s = argv[i];
@@ -403,7 +403,11 @@ int main(int argc, char** argv) {
     // the last layer reads [mlp ; h ; token code]. The read-out temperature is chosen
     // on validation.
     const int omlp = codes_out ? std::max(0, geti("omlp", 1024)) : 0;
-    const int D = input_bits, pin = omlp + dm + input_bits;
+    // diag_headout=1: the output layer also reads the last block's head outputs (a shortcut
+    // around H and the MLPs, like a residual stream for the heads); its votes on them join
+    // the votes on the heads from H.
+    const bool headout = codes_out && omlp && geti("diag_headout", 0);
+    const int D = input_bits, pin = omlp + dm + input_bits + (headout ? ad : 0);
     const double otemp = std::sqrt((double)D * pin), oblr = 0.02;
     std::vector<double> temps;                                 // read-out temperatures tried; [6] = training
     for (double f : {0.125, 0.177, 0.25, 0.354, 0.5, 0.707, 1.0, 1.414, 2.0}) temps.push_back(f * otemp);
@@ -513,6 +517,7 @@ int main(int argc, char** argv) {
     SharedLinearConfig sg = sc; sg.thresholds = SharedThresholds::ErrorDriven;
     SharedLinearConfig sco = so;                               // out=codes: integer outputs; every voted output
     if (codes_out) { sco.window_scale = 1e6; sco.weight_max = 64; }   // trains, with probability |vote|/64
+    if (headout) printf("diag_headout: the output layer also reads the last block's %d head bits\n", ad);
     if (codes_out)
         printf("output: every token scored against its learned %s %d-bit code%s, per-token biases, training temperature %.0f\n",
                "(separate from the embeddings)", D, omlp ? (", MLP of " + std::to_string(omlp) + " hidden neurons in every block").c_str() : "", otemp);
@@ -529,14 +534,14 @@ int main(int argc, char** argv) {
         std::vector<std::vector<Seq>> Q, K, V, AH;                  // [block][head][position]
         std::vector<std::vector<std::vector<std::vector<int>>>> ACC;
         std::vector<std::vector<std::vector<std::vector<std::pair<int,int>>>>> W;
-        std::vector<Votes> vh, vx, va, vq, vk, vv;                  // [position]
+        std::vector<Votes> vh, vx, va, vq, vk, vv, vhd;             // [position]; vhd: the output's votes on the top heads
         std::vector<std::vector<Votes>> vxh;                        // [head][position]
         std::vector<std::vector<int64_t>> q64, k64;                 // [position]
         std::vector<std::pair<int,int>> nz;
         std::vector<int64_t> alw, gd, qtmp, kneg;                   // attention routing (see train_seq)
         std::vector<uint32_t> nzw;
         std::vector<Rng> hrs;
-        BitVec heads, cat, cat1, m, cat2, zm;
+        BitVec heads, cat, cat1, m, cat2, zm, cat3;
         Votes vy, rest, vu, vm, vg;
         std::vector<double> sb, pb;
         std::vector<uint16_t> qv, s1;
@@ -578,7 +583,7 @@ int main(int argc, char** argv) {
         w.Q.assign(nblk, std::vector<Seq>(nh, Seq(S))); w.K = w.Q; w.V = w.Q; w.AH = w.Q;
         w.ACC.assign(nblk, std::vector<std::vector<std::vector<int>>>(nh, std::vector<std::vector<int>>(S)));
         w.W.assign(nblk, std::vector<std::vector<std::vector<std::pair<int,int>>>>(nh, std::vector<std::vector<std::pair<int,int>>>(S)));
-        for (auto* v : {&w.vh, &w.vx, &w.va, &w.vq, &w.vk, &w.vv}) v->assign(S, Votes());
+        for (auto* v : {&w.vh, &w.vx, &w.va, &w.vq, &w.vk, &w.vv, &w.vhd}) v->assign(S, Votes());
         w.vxh.assign(nh, std::vector<Votes>(S));
         w.q64.assign(S, {}); w.k64.assign(S, {});
         w.pb.assign(classes, 0.0); w.qv.assign(classes, 0); w.s1.assign((size_t)Dp, 0);
@@ -692,7 +697,7 @@ int main(int argc, char** argv) {
     // Plain forward (for evaluation and sampling): out preacts per position.
     auto relp = [](const ANet& N, int l, int h) -> const int* { return N.rel[l][h].data(); };
     // Buffers for fwd, kept by each caller from window to window.
-    struct FwdScratch { Seq x, q, k, v, g; std::vector<Seq> ah; BitVec heads, cat, cat1, xprev, xcur, hb, m, u, cat2, f2, zm; std::vector<int> as, aacc;
+    struct FwdScratch { Seq x, q, k, v, g; std::vector<Seq> ah; BitVec heads, cat, cat1, xprev, xcur, hb, m, u, cat2, f2, zm, cat3; std::vector<int> as, aacc;
                         std::vector<long> gon; long gn = 0; };   // gates: positions on, per block and head; positions seen
     auto fwd = [&](const ANet& N, const std::vector<int>& cs, std::vector<std::vector<int>>& opre, FwdScratch& f) {
         const int n = (int)cs.size();
@@ -741,6 +746,7 @@ int main(int argc, char** argv) {
             opre[t].resize(nout);
             const BitVec* in = &f.x[t];
             if (omlp) { N.mlp.forward_into(f.x[t], f.u); concat_into(f.cat2, f.u, f.x[t]); in = &f.cat2; }
+            if (headout) { join_heads(f.heads, f.ah, t); concat_into(f.cat3, *in, f.heads); in = &f.cat3; }
             for (int b = 0; b < nout; ++b) opre[t][b] = N.out.preact(b, *in);
         }
     };
@@ -1037,7 +1043,11 @@ int main(int argc, char** argv) {
             }
         }
         for (int t = 0; t < S; ++t) {
-            if (omlp) { concat_into(w.cat2, ts.tmlp->forward_step(X[nblk][t]), X[nblk][t]); ts.tout->forward_step(w.cat2); }
+            if (omlp) {
+                concat_into(w.cat2, ts.tmlp->forward_step(X[nblk][t]), X[nblk][t]);
+                if (headout) { join_heads(w.heads, AH[nblk - 1], t); concat_into(w.cat3, w.cat2, w.heads); ts.tout->forward_step(w.cat3); }
+                else ts.tout->forward_step(w.cat2);
+            }
             else ts.tout->forward_step(X[nblk][t]);
         }
         std::vector<double>& sb = w.sb;
@@ -1048,6 +1058,7 @@ int main(int argc, char** argv) {
 
         std::vector<Votes>& vh = w.vh;                             // votes on h of the top block
         for (auto& v : vh) v.clear();
+        if (headout) for (auto& v : w.vhd) v.clear();
         for (int t = S - 1; t >= warm; --t) {
             if (codes_out) {
                 const std::vector<int>& y = ts.tout->preacts(t);
@@ -1086,7 +1097,8 @@ int main(int argc, char** argv) {
                 ptick(4);
                 const Votes& vin = ts.tout->backward_step(t, vy, trng);
                 Votes& rest = w.rest;
-                rest.assign(vin.begin() + omlp, vin.end());
+                rest.assign(vin.begin() + omlp, vin.begin() + omlp + dm + input_bits);
+                if (headout) w.vhd[t].assign(vin.begin() + omlp + dm + input_bits, vin.end());
                 if (omlp) {
                     w.vu.assign(vin.begin(), vin.begin() + omlp);
                     if (any(w.vu)) {
@@ -1141,6 +1153,12 @@ int main(int argc, char** argv) {
                     }
                 }
             }
+            if (headout && l == nblk - 1)                          // the output's votes on the heads (diag_headout)
+                for (int t = 0; t < S; ++t) {
+                    if (w.vhd[t].empty()) continue;
+                    if (va[t].empty()) va[t].assign(ad, 0);
+                    for (int i = 0; i < ad; ++i) va[t][i] += w.vhd[t][i];
+                }
             // Each head routes the votes on its slice of a_t to its own q/k/v
             // and collects the votes on the block input in its own buffer.
             auto& vxh = w.vxh;
@@ -1509,7 +1527,7 @@ int main(int argc, char** argv) {
                ev.bpc[read_k], best_epoch, temps[read_k], temps[read_k] / otemp);
         if (opt.count("save")) {
             tfm::Model sm;
-            sm.classes = classes; sm.D = D; sm.dm = dm; sm.ad = ad; sm.nh = nh; sm.nblk = nblk; sm.omlp = omlp;
+            sm.classes = classes; sm.D = D; sm.dm = dm; sm.ad = ad; sm.nh = nh; sm.nblk = nblk; sm.omlp = omlp; sm.headout = headout;
             sm.S = S; sm.warm = warm; sm.atau = atau; sm.wlev = wlev;
             sm.read_temp = temps[read_k]; sm.train_temp = otemp;
             sm.bpe = bp;

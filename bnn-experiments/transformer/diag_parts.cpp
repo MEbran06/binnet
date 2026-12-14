@@ -106,7 +106,9 @@ static void forward(const tfm::Model& m, const std::vector<int>& cs, const Abl& 
         if (ab.hb_out) for (int b = 0; b < m.dm; ++b) xo.set(b, K->hb.get(b));
         if (ab.code_out) for (int b = 0; b < m.D; ++b) xo.set(m.dm + b, K->code.get(b));
         concat_into(w.cat2, w.u, xo);
-        for (int b = 0; b < m.D; ++b) y[t][b] = m.out.preact(b, w.cat2);
+        const BitVec* in = &w.cat2;
+        if (m.headout) { BitVec hd; tfm::join_heads(m, w, t, hd); concat_into(w.cat3, w.cat2, hd); in = &w.cat3; }
+        for (int b = 0; b < m.D; ++b) y[t][b] = m.out.preact(b, *in);
     }
 }
 
