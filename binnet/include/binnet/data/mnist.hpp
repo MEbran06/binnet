@@ -2,6 +2,7 @@
 // Load MNIST (the original idx files) and pack every image into bits.
 
 #include "binnet/bitvec.hpp"
+#include "binnet/nn/tensor.hpp"   // Example
 
 #include <cstdio>
 #include <cstdlib>
@@ -15,6 +16,17 @@ struct ImageSet {
     std::vector<BitVec>  images;   // MNIST: 784 * levels bits each (levels = 1: pixel > 127 -> 1),
                                    // or 784 words (one per pixel) with per_pixel
     std::vector<uint8_t> labels;   // class 0-9
+
+    // A dataset for the Trainer: image i and its label.
+    size_t size() const { return images.size(); }
+    Example<BitVec> get(size_t i) const { return {images[i], {(int)labels[i]}, 0}; }
+    // Images [from, to) as a set of their own.
+    ImageSet range(size_t from, size_t to) const {
+        ImageSet s;
+        s.images.assign(images.begin() + from, images.begin() + to);
+        s.labels.assign(labels.begin() + from, labels.begin() + to);
+        return s;
+    }
 };
 using MnistSet = ImageSet;
 

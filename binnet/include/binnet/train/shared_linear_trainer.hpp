@@ -186,6 +186,7 @@ public:
 
     const BitVec& output(int t) const { return ys_[t]; }
     const std::vector<int>& preacts(int t) const { return pres_[t]; }
+    int steps() const { return nsteps_; }          // forward steps so far in this sequence
 
     // Train step t with these votes on its output; returns the votes for its input
     // (valid until this trainer's next backward_step).
@@ -399,12 +400,15 @@ public:
         for (int i = r0; i < r1; ++i) {
             // Thresholds move by the collected change / per_ (rounded toward zero; the
             // remainder carries over to the next group).
+            Rng rr(row_seed(seed, i));
             if (theta_acc_[i]) {
                 const int d = theta_acc_[i] / per_;
-                if (d) { L_.set_theta(i, L_.theta(i) + d); theta_acc_[i] -= d * per_; }
+                if (d) {
+                    if (!theta_scaled_ || (int)(rr.next() & 255u) < (int)theta_rate_) L_.set_theta(i, L_.theta(i) + d);
+                    theta_acc_[i] -= d * per_;
+                }
             }
             if (!rule) continue;
-            Rng rr(row_seed(seed, i));
             const uint16_t* row = &cnt[(size_t)(i - r0) * cw_];
             if (cfg_.immediate) apply_net_steps_row(i, row, rr);
             else apply_batch_row(i, row, rr);
@@ -728,7 +732,11 @@ private:
 
 public:
     void set_lr_shift(int s) { opt_.set_lr_shift(s); }
-    void set_rate(uint32_t p256) { opt_.set_rate(p256); }   // probability p256/256 per counter step
+    void set_rate(uint32_t p256) { opt_.set_rate(p256); theta_rate_ = p256; }   // probability p256/256 per counter step
+    // Scale threshold moves by the step-size factor too (deferred mode): a move is made with
+    // probability rate (the p256 of set_rate, before the lr shift), so thresholds settle as the
+    // schedule takes the steps to zero instead of drifting on their own.
+    void scale_thresholds(bool on, uint32_t p256_unshifted) { theta_scaled_ = on; theta_rate_ = p256_unshifted; }
 
     // Averaged votes, one per weight bit (rda only; AVG_ONE = +1), for diagnostics.
     const std::vector<int32_t>& averages() const { return avg_; }
@@ -949,6 +957,8 @@ private:
     int inpad_ = 0;
     int per_ = 1;                           // deferred: sequences to average the step changes over
     std::vector<int> theta_acc_;            // deferred: collected threshold changes
+    bool theta_scaled_ = false;
+    uint32_t theta_rate_ = 256;
     static constexpr int32_t AVG_ONE = 1 << 20;   // fixed point: an average vote of +1
     std::vector<int32_t> avg_;              // rda: averaged vote per weight bit (AVG_ONE = +1)
 };

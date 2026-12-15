@@ -1,0 +1,74 @@
+// The Trainer end to end on a task with a known answer, and its promises: the
+// result does not depend on the number of threads, and the same seed gives the
+// same model.
+#include "binnet/binnet.hpp"
+#include "check.hpp"
+using namespace binnet;
+
+// Inputs: 128 random bits. Label: which of 4 fixed random +-1 patterns agrees
+// most with the input (a linear teacher: learnable to 100%).
+struct Teacher {
+    std::vector<BitVec> w;
+    Teacher() { Rng g(77); for (int c = 0; c < 4; ++c) { BitVec b(128); for (int i = 0; i < 128; ++i) b.set(i, g.next() & 1); w.push_back(b); } }
+    int label(const BitVec& x) const {
+        int best = 0, bs = -1000;
+        for (int c = 0; c < 4; ++c) { int s = 0; for (int i = 0; i < 128; ++i) s += x.get(i) == w[c].get(i) ? 1 : -1; if (s > bs) { bs = s; best = c; } }
+        return best;
+    }
+};
+struct Data {
+    std::vector<BitVec> x; std::vector<int> y;
+    Data(int n, uint64_t seed, const Teacher& t) {
+        Rng g(seed);
+        for (int k = 0; k < n; ++k) { BitVec b(128); for (int i = 0; i < 128; ++i) b.set(i, g.next() & 1); x.push_back(b); y.push_back(t.label(b)); }
+    }
+    size_t size() const { return x.size(); }
+    Example<BitVec> get(size_t i) const { return {x[i], {y[i]}, 0}; }
+};
+struct Net : Module {
+    Linear h{this, 128, 256};
+    Classifier out{this, 256, 4};
+    Output forward(const BitVec& x) { return out(h(Tensor(x))); }
+};
+
+struct Soft : Module {
+    Linear h{this, 128, 256};
+    Softmax out{this, 256, 4, 32};
+    Output forward(const BitVec& x) { return out(h(Tensor(x))); }
+};
+
+int main() {
+    Teacher teacher;
+    Data train(4000, 1, teacher), val(1000, 2, teacher);
+    // ---- it learns ----
+    Net m;
+    Trainer<Net> tr(m, TrainConfig().epochs(8).batch(16).threads(2).seed(5).quiet(true));
+    const Metrics before = tr.evaluate(val);
+    tr.fit(train, &val);
+    const Metrics after = tr.evaluate(val);
+    printf("linear teacher, 4 classes: accuracy %.1f%% before, %.1f%% after (%.3f bits)\n", 100 * before.accuracy, 100 * after.accuracy, after.bits);
+    CHECK(after.accuracy > 0.75);
+    // the same with a Softmax head: probabilities, and the cross-entropy goes down
+    {
+        Soft ms;
+        Trainer<Soft> ts(ms, TrainConfig().epochs(8).batch(16).threads(2).seed(5).quiet(true));
+        const Metrics b0 = ts.evaluate(val);
+        ts.fit(train, &val);
+        const Metrics a0 = ts.evaluate(val);
+        printf("with a Softmax head: accuracy %.1f%%, %.3f bits (before: %.3f bits)\n", 100 * a0.accuracy, a0.bits, b0.bits);
+        CHECK(a0.accuracy > 0.75);
+        CHECK(a0.bits < b0.bits && a0.bits < 1.0);
+    }
+    // ---- same result on 1 and 3 threads, and for the same seed ----
+    auto run = [&](int threads, uint64_t seed) {
+        Net n;
+        Trainer<Net> t(n, TrainConfig().epochs(2).batch(16).threads(threads).seed(seed).quiet(true));
+        t.fit(train, &val);
+        return n.to_bytes();
+    };
+    const auto a = run(1, 9), b = run(3, 9), c = run(1, 9), d = run(1, 10);
+    CHECK(a == b);
+    CHECK(a == c);
+    CHECK(a != d);
+    return test_result("test_nn_trainer");
+}
