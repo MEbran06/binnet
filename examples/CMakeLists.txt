@@ -27,3 +27,4 @@ endfunction()
 
 example(mnist_mlp)
 example(mnist_cnn)
+example(shakespeare)

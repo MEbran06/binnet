@@ -20,6 +20,8 @@
 #include "binnet/nn/ops.hpp"
 #include "binnet/nn/linear.hpp"
 #include "binnet/nn/conv.hpp"
+#include "binnet/nn/embedding.hpp"
+#include "binnet/nn/attention.hpp"
 #include "binnet/nn/head.hpp"
 #include "binnet/nn/classifier.hpp"
 #include "binnet/nn/softmax.hpp"
