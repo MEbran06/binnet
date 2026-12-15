@@ -32,7 +32,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     endif()
     enable_testing()
     foreach(t test_bits test_binary_linear test_class_code test_model_io test_parallel_training test_binary_conv test_recurrent test_ternary
-              test_nn_tape test_nn_linear test_nn_softmax test_nn_classifier test_nn_io test_nn_trainer)
+              test_nn_tape test_nn_linear test_nn_softmax test_nn_classifier test_nn_io test_nn_trainer test_nn_conv)
         add_executable(${t} tests/${t}.cpp)
         target_link_libraries(${t} PRIVATE binnet)
         add_test(NAME ${t} COMMAND ${t} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})

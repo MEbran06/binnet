@@ -64,10 +64,12 @@ public:
         if (pre) pre->assign(T, std::vector<int>(out()));
         Tape* tp = current_tape();
         if (tp && tp->counting) counted_ += T;
+        const bool masked = !x.zero.empty();
         if (!tp || tp->counting || tw_.empty()) {
             for (int t = 0; t < T; ++t) {
-                W.forward_into(x[t], y[t]);
-                if (pre) for (int i = 0; i < out(); ++i) (*pre)[t][i] = W.preact(i, x[t]);
+                if (masked) W.forward_masked_into(x[t], x.zero[t], nullptr, 0, y[t]);
+                else W.forward_into(x[t], y[t]);
+                if (pre) for (int i = 0; i < out(); ++i) (*pre)[t][i] = masked ? W.preact_masked(i, x[t], x.zero[t]) : W.preact(i, x[t]);
             }
             return y;
         }
@@ -75,7 +77,7 @@ public:
         SharedLinearTrainer& tr = *tw_[w];
         const int base = tr.steps();
         for (int t = 0; t < T; ++t) {
-            y[t] = tr.forward_step(x[t]);
+            y[t] = masked ? tr.forward_step(x[t], nullptr, 0, &x.zero[t], &tp->rng) : tr.forward_step(x[t]);
             if (pre) (*pre)[t] = tr.preacts(base + t);
         }
         const int xn = x.node;

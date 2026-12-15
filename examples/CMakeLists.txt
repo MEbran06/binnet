@@ -26,3 +26,4 @@ function(example name)
 endfunction()
 
 example(mnist_mlp)
+example(mnist_cnn)

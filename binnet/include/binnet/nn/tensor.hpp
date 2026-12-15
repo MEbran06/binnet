@@ -31,6 +31,7 @@ struct Tensor {
     std::vector<BitVec> v;   // v[t]: the n bits at position t
     int n = 0;               // bits per position
     int node = -1;           // its node on the tape while training (-1: nothing to train through)
+    std::vector<BitVec> zero;   // optional: bits that count as 0, not +-1 (e.g. outside an image)
 
     Tensor() = default;
     Tensor(int positions, int bits) : v(positions, BitVec(bits)), n(bits) {}
