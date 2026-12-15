@@ -581,11 +581,11 @@ private:
                         const uint64_t* a0 = base + half + (size_t)i * npw_;
                         uint64_t any = 0;
                         int n0 = 0;
-                        for (int w = 0; w < npw_; ++w) { any |= a1[w] | a0[w]; n0 += __builtin_popcountll(a0[w]); }
+                        for (int w = 0; w < npw_; ++w) { any |= a1[w] | a0[w]; n0 += popcount64(a0[w]); }
                         if (!any) continue;
                         uint16_t* row = cnt + (size_t)(i - r0) * cw_;
                         int k = 0;
-                        for (int w = 0; w < npw_; ++w) k += __builtin_popcountll(a1[w] | a0[w]);
+                        for (int w = 0; w < npw_; ++w) k += popcount64(a1[w] | a0[w]);
                         if (k <= kFewPositions) {              // few positions: add their inputs directly
                             add_positions(row, a1, a0, n0, r.xs.data());
                             continue;
@@ -594,14 +594,14 @@ private:
                             const uint64_t p1a = a1[0], p1b = a1[1], p0a = a0[0], p0b = a0[1];
                             for (int j = 0; j < in_; ++j) {
                                 const uint64_t* xj = xt + (size_t)j * 2;
-                                row[j] = (uint16_t)(row[j] + n0 + __builtin_popcountll(p1a & xj[0]) + __builtin_popcountll(p1b & xj[1])
-                                                           - __builtin_popcountll(p0a & xj[0]) - __builtin_popcountll(p0b & xj[1]));
+                                row[j] = (uint16_t)(row[j] + n0 + popcount64(p1a & xj[0]) + popcount64(p1b & xj[1])
+                                                           - popcount64(p0a & xj[0]) - popcount64(p0b & xj[1]));
                             }
                         } else {
                             for (int j = 0; j < in_; ++j) {
                                 const uint64_t* xj = xt + (size_t)j * npw_;
                                 int c = n0;
-                                for (int w = 0; w < npw_; ++w) c += __builtin_popcountll(a1[w] & xj[w]) - __builtin_popcountll(a0[w] & xj[w]);
+                                for (int w = 0; w < npw_; ++w) c += popcount64(a1[w] & xj[w]) - popcount64(a0[w] & xj[w]);
                                 row[j] = (uint16_t)(row[j] + c);
                             }
                         }
@@ -622,7 +622,7 @@ private:
             const uint64_t* a = side == 0 ? a1 : a0;
             for (int w = 0; w < npw_; ++w)
                 for (uint64_t m = a[w]; m; m &= m - 1) {
-                    const int t = w * 64 + __builtin_ctzll(m);
+                    const int t = w * 64 + ctz64(m);
                     const uint32_t* x = xs + (size_t)t * wpr_;
 #if defined(__AVX2__)
                     const __m256i bits = _mm256_setr_epi16(1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, (short)0x8000);

@@ -63,7 +63,7 @@ struct Rng {
         if (p >= 256) return ~0u;
         if (p == 0) return 0;
         uint32_t lt = 0;
-        for (int i = __builtin_ctz(p); i < 8; ++i) {
+        for (int i = ctz32(p); i < 8; ++i) {
             const uint32_t r = next();
             lt = ((p >> i) & 1u) ? (~r | lt) : (lt & ~r);
         }

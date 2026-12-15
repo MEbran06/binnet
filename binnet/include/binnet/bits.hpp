@@ -97,4 +97,30 @@ inline int ctz32(uint32_t v) {
 #endif
 }
 
+// Number of 1 bits in a 64-bit word.
+inline int popcount64(uint64_t v) {
+#if defined(_MSC_VER) && !defined(__clang__) && defined(_M_X64)
+    return (int)__popcnt64(v);
+#elif defined(_MSC_VER) && !defined(__clang__)
+    return popcount32((uint32_t)v) + popcount32((uint32_t)(v >> 32));
+#elif BINNET_POPCOUNT_SWAR
+    return popcount32_swar((uint32_t)v) + popcount32_swar((uint32_t)(v >> 32));
+#else
+    return __builtin_popcountll(v);
+#endif
+}
+
+// Index of the lowest 1 bit in a 64-bit word. v must not be 0.
+inline int ctz64(uint64_t v) {
+#if defined(_MSC_VER) && !defined(__clang__) && defined(_M_X64)
+    unsigned long index;
+    _BitScanForward64(&index, v);
+    return (int)index;
+#elif defined(_MSC_VER) && !defined(__clang__)
+    return (uint32_t)v ? ctz32((uint32_t)v) : 32 + ctz32((uint32_t)(v >> 32));
+#else
+    return __builtin_ctzll(v);
+#endif
+}
+
 }  // namespace binnet

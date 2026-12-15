@@ -22,6 +22,8 @@ function(example name)
     target_link_libraries(${name} PRIVATE binnet)
     if(HAS_MARCH_NATIVE)
         target_compile_options(${name} PRIVATE -march=native)
+    elseif(MSVC)
+        target_compile_options(${name} PRIVATE /arch:AVX2)   # MSVC has no -march=native; AVX2: any PC since about 2015
     endif()
 endfunction()
 
