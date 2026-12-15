@@ -70,5 +70,24 @@ int main() {
     CHECK(a == b);
     CHECK(a == c);
     CHECK(a != d);
+    // one sample per update: the layers split each step over the threads; same result
+    {
+        struct Wide : Module {                     // wide enough for the layers to split their work
+            Linear h{this, 512, 512};
+            Classifier out{this, 512, 4};
+            Output forward(const BitVec& x) { BitVec y(512); for (int i = 0; i < 512; ++i) y.set(i, x.get(i % 128)); return out(h(Tensor(y))); }
+        };
+        auto run1 = [&](int threads) {
+            Wide n;
+            Trainer<Wide> t(n, TrainConfig().epochs(2).batch(1).lr(0.125).threads(threads).seed(4).quiet(true));
+            t.fit(train);
+            const Metrics m = t.evaluate(val);
+            return std::make_pair(n.to_bytes(), m.accuracy);
+        };
+        const auto s1 = run1(1), s3 = run1(3);
+        printf("one sample per update: accuracy %.1f%%\n", 100 * s1.second);
+        CHECK(s1.first == s3.first);
+        CHECK(s1.second > 0.75);
+    }
     return test_result("test_nn_trainer");
 }

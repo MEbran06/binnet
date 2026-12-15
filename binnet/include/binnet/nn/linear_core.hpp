@@ -8,7 +8,8 @@
 // thread: within a batch the weights are frozen, every worker only collects its
 // samples' votes, and at the batch end the collected votes are added up and
 // applied. All sums are of integers, so the result is the same for any number of
-// threads and any split of the samples over them.
+// threads and any split of the samples over them. With one sample per batch there
+// is one trainer, and it splits each step's work over the Trainer's threads.
 //
 // Three training rules:
 //   Hidden      a hidden layer: each weight moves once per batch toward the majority
@@ -21,8 +22,8 @@
 //               to their threshold, are trained at once (averaged over the batch);
 //               thresholds follow the errors.
 //
-// Every step happens with probability (the schedule's factor) x (the run's lr) x (the
-// rule's own step: 1 for hidden layers, 1/2 for softmax, 1/8 for perceptron outputs);
+// Every step happens with probability (the schedule's factor) x (the run's lr), and
+// x 1/2 for softmax outputs (as in v1's transformer);
 // threshold moves are scaled by the schedule's factor, so they settle as it falls.
 
 #include <algorithm>
@@ -87,7 +88,7 @@ public:
                 bool any = false;
                 for (int v : g[t]) if (v) { any = true; break; }
                 if (!any) continue;
-                const Votes& vin = tr.backward_step(base + t, g[t], tape.rng);
+                const Votes& vin = tr.backward_step(base + t, g[t], tape.rng, xn >= 0);
                 if (xn >= 0) tape.add(xn, t, vin);
             }
         });
@@ -105,7 +106,7 @@ public:
             c.lr_shift = 1; c.train_wrong = true; c.surrogate = false; c.immediate = true;
             c.thresholds = SharedThresholds::ErrorDriven; c.weight_max = 64; c.window_scale = 1e6;
         } else if (rule_ == Rule::Perceptron) {
-            c.lr_shift = 3; c.train_wrong = true; c.surrogate = false; c.immediate = true;
+            c.lr_shift = 0; c.train_wrong = true; c.surrogate = false; c.immediate = true;
             c.thresholds = SharedThresholds::ErrorDriven;
         }
         lr_shift_ = c.lr_shift;
@@ -114,6 +115,7 @@ public:
             tw_.push_back(std::make_unique<SharedLinearTrainer>(W, c));
             tw_.back()->set_deferred(true, s.batch);
             if (w > 0) tw_.back()->share_from(*tw_[0]);
+            if (s.pool) tw_.back()->set_pool(s.pool);
             all_.push_back(tw_.back().get());
         }
     }

@@ -32,11 +32,14 @@ inline uint64_t mix64(uint64_t x) {
     return x ^ (x >> 31);
 }
 
+class ThreadPool;
+
 // What a learning layer needs to know before training starts.
 struct TrainSetup {
     int workers = 1;     // training threads; each has its own copy of the training state
     int batch = 16;      // samples per weight update
     double lr = 1.0;     // step probability factor for every learning layer
+    ThreadPool* pool = nullptr;   // one sample per update: layers split their work over this
 };
 
 class Module {

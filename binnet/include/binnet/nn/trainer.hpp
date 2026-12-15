@@ -94,10 +94,15 @@ public:
             auto ex = train.get(0);
             prob = model_.forward(ex.input).head->probabilistic();
         }
+        ThreadPool pool(W);
+        // Several samples per update: each worker trains its own samples. One sample
+        // per update: it runs on this thread, and the layers split its work over the pool.
+        const bool split = B == 1;
         TrainSetup setup;
-        setup.workers = W;
+        setup.workers = split ? 1 : W;
         setup.batch = B;
         setup.lr = cfg_.lr();
+        setup.pool = split ? &pool : nullptr;
         for (Module* m : mods) m->train_begin(setup);
         struct Task { int mod, task; };
         std::vector<Task> tasks;
@@ -107,7 +112,6 @@ public:
         const long N = (long)train.size();
         const long spe = cfg_.samples_per_epoch() > 0 ? std::min(cfg_.samples_per_epoch(), N) : N;
         LinearToZero sched((spe + B - 1) / B, cfg_.epochs());
-        ThreadPool pool(W);
         std::vector<Tape> tapes(W);
         std::vector<double> lossw(W), unitsw(W);
         std::vector<long> targw(W);
@@ -132,8 +136,8 @@ public:
                 sched.step();
                 for (Module* m : mods) m->set_rate(rate);
                 std::atomic<long> next{0};
-                const int nw = (int)std::min<long>(W, g);
-                pool.for_each_block(nw, 1, [&](int w, int) {
+                const int nw = split ? 1 : (int)std::min<long>(W, g);
+                auto work = [&](int w, int) {
                     for (long i; (i = next.fetch_add(1)) < g; ) {
                         const long s = done + i;
                         Tape& tape = tapes[w];
@@ -151,7 +155,9 @@ public:
                         for (Module* m : mods) m->sample_end(w, tape.rng);
                         tape.clear();
                     }
-                });
+                };
+                if (split) work(0, 1);
+                else pool.for_each_block(nw, 1, work);
                 const uint64_t bseed = mix64(cfg_.seed() * 0x9E3779B97F4A7C15ull + (++batch_no));
                 pool.for_each_block((int)tasks.size(), 1, [&](int k, int) {
                     mods[tasks[k].mod]->merge(tasks[k].task, mix64(bseed + 0x632BE59BD9B4E019ull * (uint64_t)(tasks[k].mod + 1)));

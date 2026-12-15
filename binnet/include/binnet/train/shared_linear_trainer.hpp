@@ -67,6 +67,7 @@
 
 #include "binnet/binary_linear.hpp"
 #include "binnet/train/binary_train.hpp"
+#include "binnet/train/thread_pool.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -173,10 +174,14 @@ public:
         BitVec& y = ys_[nsteps_];
         pre.resize(out_);
         y.reset(out_);
-        for (int i = 0; i < out_; ++i) {
-            pre[i] = (zero ? L_.preact_masked(i, x, *zero) : L_.preact(i, x)) + (skip ? (skip->get(i) ? s : -s) : 0);
-            if (pre[i] >= 0) y.set(i, true);
-        }
+        auto rows = [&](int r0, int r1) {                   // blocks of 64 rows: each owns its words of y
+            for (int i = r0; i < r1; ++i) {
+                pre[i] = (zero ? L_.preact_masked(i, x, *zero) : L_.preact(i, x)) + (skip ? (skip->get(i) ? s : -s) : 0);
+                if (pre[i] >= 0) y.set(i, true);
+            }
+        };
+        if (pool_ && out_ >= 128) pool_->for_each_block(out_, 64, rows);
+        else rows(0, out_);
         if (zero && fill)
             for (int k = 0; k < wpr_; ++k)
                 if (const uint32_t z = zero->words[k]) xs_[nsteps_].words[k] = (x.words[k] & ~z) | (fill->next() & z);
@@ -190,7 +195,8 @@ public:
 
     // Train step t with these votes on its output; returns the votes for its input
     // (valid until this trainer's next backward_step).
-    const Votes& backward_step(int t, const Votes& votes_on_output, Rng& rng) {
+    // With want_input false, the input votes are not computed (the input is data).
+    const Votes& backward_step(int t, const Votes& votes_on_output, Rng& rng, bool want_input = true) {
         assert(t < nsteps_);
         ErrorSignal& err = err_;
         if (cfg_.surrogate && !cfg_.train_wrong) select_active_surrogate_into(err, votes_on_output, pres_[t], surrogate_scale_, rng);
@@ -254,7 +260,8 @@ public:
                         err.active.words[w] &= ~(1u << (i & 31));
                 }
             }
-        } else input_votes(err, votes_on_input);
+        } else if (want_input) input_votes(err, votes_on_input);
+        else votes_on_input.assign(in_, 0);
 
         const BitVec& x = xs_[t];
         if (cfg_.immediate && !deferred_) {
@@ -343,6 +350,10 @@ public:
     }
 
     // ---- deferred mode (see the top of the file) ----
+    // Split the forward step and the input votes of each step over a pool's threads
+    // (for one sample at a time; the results are the same with any number of threads).
+    void set_pool(ThreadPool* p) { pool_ = p; }
+
     void set_deferred(bool d, int per = 1) {
         assert(!d || (cfg_.ternary == 0 && cfg_.sparse <= 0 && cfg_.rda < 0));
         deferred_ = d;
@@ -801,27 +812,32 @@ private:
         if (tmask_.empty() && num_active * 10 < out_ * 3) {
             std::vector<int16_t>& acc = acc16b_;
             acc.assign((size_t)wpr_ * 32, 0);
-            const __m256i lanes = _mm256_setr_epi16(1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, (short)0x8000);
-            const __m256i one = _mm256_set1_epi16(1);
-            for (int w = 0; w < wpo_; ++w)
-                for (uint32_t act = err.active.words[w]; act; act &= act - 1) {
-                    const int i = w * 32 + ctz32(act);
-                    const __m256i sv = _mm256_set1_epi16(err.target.get(i) ? 1 : -1);
-                    const uint32_t* r = L_.row(i);
-                    for (int k = 0; k < wpr_; ++k)
-                        for (int hlf = 0; hlf < 2; ++hlf) {
-                            const __m256i bits = _mm256_cmpeq_epi16(_mm256_and_si256(_mm256_set1_epi16((short)(r[k] >> (16 * hlf))), lanes), lanes);
-                            // weight 1: +sv (agrees with target 1), weight 0: -sv
-                            const __m256i sg = _mm256_or_si256(_mm256_andnot_si256(bits, _mm256_set1_epi16(-1)), one);
-                            int16_t* a16 = &acc[(size_t)k * 32 + 16 * hlf];
-                            _mm256_storeu_si256((__m256i*)a16, _mm256_add_epi16(_mm256_loadu_si256((const __m256i*)a16), _mm256_sign_epi16(sv, sg)));
-                        }
-                }
-            for (int j = 0; j < in_; ++j) votes[j] = acc[j];
+            auto words = [&](int k0, int k1) {              // input words [k0, k1)
+                const __m256i lanes = _mm256_setr_epi16(1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, (short)0x8000);
+                const __m256i one = _mm256_set1_epi16(1);
+                for (int w = 0; w < wpo_; ++w)
+                    for (uint32_t act = err.active.words[w]; act; act &= act - 1) {
+                        const int i = w * 32 + ctz32(act);
+                        const __m256i sv = _mm256_set1_epi16(err.target.get(i) ? 1 : -1);
+                        const uint32_t* r = L_.row(i);
+                        for (int k = k0; k < k1; ++k)
+                            for (int hlf = 0; hlf < 2; ++hlf) {
+                                const __m256i bits = _mm256_cmpeq_epi16(_mm256_and_si256(_mm256_set1_epi16((short)(r[k] >> (16 * hlf))), lanes), lanes);
+                                // weight 1: +sv (agrees with target 1), weight 0: -sv
+                                const __m256i sg = _mm256_or_si256(_mm256_andnot_si256(bits, _mm256_set1_epi16(-1)), one);
+                                int16_t* a16 = &acc[(size_t)k * 32 + 16 * hlf];
+                                _mm256_storeu_si256((__m256i*)a16, _mm256_add_epi16(_mm256_loadu_si256((const __m256i*)a16), _mm256_sign_epi16(sv, sg)));
+                            }
+                    }
+                for (int j = k0 * 32; j < std::min(in_, k1 * 32); ++j) votes[j] = acc[j];
+            };
+            if (pool_ && wpr_ >= 8) pool_->for_each_block(wpr_, 4, words);
+            else words(0, wpr_);
             return;
         }
 #endif
-        for (int j = 0; j < in_; ++j) {
+        auto inputs = [&](int j0, int j1) {
+        for (int j = j0; j < j1; ++j) {
             const uint32_t* col = tcol(j);
             int agree = 0;
             if (tmask_.empty()) {
@@ -838,6 +854,9 @@ private:
                 votes[j] = 2 * agree - n;
             }
         }
+        };
+        if (pool_ && in_ >= 256) pool_->for_each_block(in_, 64, inputs);
+        else inputs(0, in_);
     }
 
     void flip_transposed(int i, int j) { transposed_[(size_t)j * wpo_ + (i >> 5)] ^= 1u << (i & 31); }
@@ -961,6 +980,7 @@ private:
     uint32_t theta_rate_ = 256;
     static constexpr int32_t AVG_ONE = 1 << 20;   // fixed point: an average vote of +1
     std::vector<int32_t> avg_;              // rda: averaged vote per weight bit (AVG_ONE = +1)
+    ThreadPool* pool_ = nullptr;                  // set_pool: one sample's work split over threads
 };
 
 }  // namespace binnet
