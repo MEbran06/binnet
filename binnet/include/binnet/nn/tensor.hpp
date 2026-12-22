@@ -93,8 +93,12 @@ public:
             if (any) nd.bw(*this, nd.grad);
         }
     }
-    void clear() { nodes_.clear(); }
+    void clear() { nodes_.clear(); aux_losses.clear(); }
     int size() const { return (int)nodes_.size(); }
+
+    // Extra losses of this sample (see aux_loss in head.hpp): each puts votes on its
+    // own output from the sample's targets; the Trainer runs them after the main loss.
+    std::vector<std::function<void(const std::vector<int>&)>> aux_losses;
 
 private:
     struct Node {

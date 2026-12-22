@@ -89,5 +89,37 @@ int main() {
         CHECK(s1.first == s3.first);
         CHECK(s1.second > 0.75);
     }
+    // ---- an auxiliary loss: trains what it reads, same result on 1 and 3 threads ----
+    {
+        struct AuxNet : Module {
+            Linear h{this, 128, 256};
+            Softmax side{this, 256, 4, 32};
+            Linear h2{this, 256, 256};
+            Classifier out{this, 256, 4};
+            Output forward(const BitVec& x) {
+                Tensor a = h(Tensor(x));
+                aux_loss(side(a));
+                return out(h2(a));
+            }
+        };
+        CHECK(current_tape() == nullptr);
+        auto runa = [&](int threads) {
+            AuxNet n;
+            Trainer<AuxNet> t(n, TrainConfig().epochs(2).batch(16).threads(threads).seed(5).quiet(true));
+            t.fit(train);
+            // the side output learned the task too (its votes were applied)
+            int right = 0;
+            for (size_t i = 0; i < val.size(); ++i) {
+                auto ex = val.get(i);
+                Output o = n.side(n.h(Tensor(ex.input)));
+                right += o.predict(0) == ex.target[0];
+            }
+            return std::make_pair(n.to_bytes(), (double)right / val.size());
+        };
+        const auto x1 = runa(1), x3 = runa(3);
+        printf("auxiliary output alone: accuracy %.1f%%\n", 100 * x1.second);
+        CHECK(x1.first == x3.first);
+        CHECK(x1.second > 0.6);
+    }
     return test_result("test_nn_trainer");
 }

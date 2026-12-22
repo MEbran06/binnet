@@ -63,4 +63,13 @@ inline double Output::bits(int t, int label) const {
     return -((s[label] - mx) / T - std::log(z)) / std::log(2.0);
 }
 
+// An auxiliary output: while training, its head's loss also trains the model (votes
+// on what it reads), from the same targets as the main output; it is not counted in
+// the reported loss. Outside training it does nothing.
+inline void aux_loss(const Output& out) {
+    Tape* tp = current_tape();
+    if (!tp || tp->counting) return;
+    tp->aux_losses.push_back([out](const std::vector<int>& targets) { out.head->loss(out, targets); });
+}
+
 }  // namespace binnet

@@ -149,6 +149,7 @@ public:
                         auto ex = train.get((size_t)order[s]);
                         Output out = model_.forward(ex.input);
                         lossw[w] += out.head->loss(out, ex.target);
+                        for (auto& aux : tape.aux_losses) aux(ex.target);
                         for (int lab : ex.target) targw[w] += lab >= 0;
                         unitsw[w] += ex.units;
                         tape.backward();
