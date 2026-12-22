@@ -192,6 +192,7 @@ public:
     const BitVec& output(int t) const { return ys_[t]; }
     const std::vector<int>& preacts(int t) const { return pres_[t]; }
     int steps() const { return nsteps_; }          // forward steps so far in this sequence
+    const ErrorSignal& last_error() const { return err_; }   // the outputs the last backward_step trained, and their targets
 
     // Train step t with these votes on its output; returns the votes for its input
     // (valid until this trainer's next backward_step).

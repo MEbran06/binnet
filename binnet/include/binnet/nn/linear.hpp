@@ -14,6 +14,7 @@ public:
     int in() const { return core_.in(); }
     int out() const { return core_.out(); }
     BinaryLinear& weights() { return core_.W; }
+    LinearCore& core() { return core_; }
 
     const char* kind() const override { return "linear"; }
     void reset(uint64_t seed) override { core_.reset(seed); }
